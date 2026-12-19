@@ -1,0 +1,136 @@
+"""CSV loading and validation.
+
+The exports I work with are rarely clean: blank cells, duplicate trip ids
+after a re-export, numbers with commas in them. This module is strict about
+the fields the report depends on and collects row errors instead of dying on
+the first bad line, so one broken row does not block the morning report.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Trip:
+    trip_id: str
+    driver: str
+    vehicle: str
+    started_at: datetime
+    ended_at: datetime | None
+    distance_km: float
+    fuel_litres: float
+    status: str
+
+    @property
+    def duration_hours(self) -> float | None:
+        if self.ended_at is None:
+            return None
+        return (self.ended_at - self.started_at).total_seconds() / 3600
+
+
+@dataclass(frozen=True)
+class MaintenanceRecord:
+    vehicle: str
+    current_km: float
+    last_service_km: float
+    interval_km: float
+
+    @property
+    def km_since_service(self) -> float:
+        return self.current_km - self.last_service_km
+
+    @property
+    def km_remaining(self) -> float:
+        return self.interval_km - self.km_since_service
+
+    @property
+    def state(self) -> str:
+        if self.km_remaining < 0:
+            return "overdue"
+        if self.km_remaining <= 500:
+            return "due-soon"
+        return "ok"
+
+
+def _number(raw: str) -> float:
+    return float(raw.replace(",", "").strip() or 0)
+
+
+def _moment(raw: str) -> datetime:
+    # Exports come in both "2026-12-01 06:30" and ISO form depending on
+    # which screen they were pulled from.
+    text = raw.strip().replace("Z", "+00:00")
+    return datetime.fromisoformat(text)
+
+
+def load_trips(path: str | Path) -> tuple[list[Trip], list[str]]:
+    trips: list[Trip] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+
+    with open(path, newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        required = {"trip_id", "driver", "vehicle", "started_at", "distance_km", "status"}
+        missing = required - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f"missing columns: {', '.join(sorted(missing))}")
+
+        for line, row in enumerate(reader, start=2):
+            trip_id = (row.get("trip_id") or "").strip()
+            if not trip_id:
+                errors.append(f"line {line}: blank trip_id, skipped")
+                continue
+            if trip_id in seen:
+                errors.append(f"line {line}: duplicate trip_id {trip_id}, skipped")
+                continue
+            try:
+                ended_raw = (row.get("ended_at") or "").strip()
+                trip = Trip(
+                    trip_id=trip_id,
+                    driver=(row.get("driver") or "").strip(),
+                    vehicle=(row.get("vehicle") or "").strip(),
+                    started_at=_moment(row["started_at"]),
+                    ended_at=_moment(ended_raw) if ended_raw else None,
+                    distance_km=_number(row.get("distance_km") or "0"),
+                    fuel_litres=_number(row.get("fuel_litres") or "0"),
+                    status=(row.get("status") or "").strip().lower(),
+                )
+            except (TypeError, ValueError) as exc:
+                errors.append(f"line {line}: {exc}")
+                continue
+            if trip.distance_km < 0 or trip.fuel_litres < 0:
+                errors.append(f"line {line}: negative distance/fuel for {trip_id}")
+                continue
+            seen.add(trip_id)
+            trips.append(trip)
+
+    return trips, errors
+
+
+def load_maintenance(path: str | Path) -> tuple[list[MaintenanceRecord], list[str]]:
+    records: list[MaintenanceRecord] = []
+    errors: list[str] = []
+
+    with open(path, newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        for line, row in enumerate(reader, start=2):
+            try:
+                record = MaintenanceRecord(
+                    vehicle=(row.get("vehicle") or "").strip(),
+                    current_km=_number(row.get("current_km") or "0"),
+                    last_service_km=_number(row.get("last_service_km") or "0"),
+                    interval_km=_number(row.get("interval_km") or "10000"),
+                )
+            except (TypeError, ValueError) as exc:
+                errors.append(f"line {line}: {exc}")
+                continue
+            if not record.vehicle or record.interval_km <= 0:
+                errors.append(f"line {line}: bad vehicle or interval, skipped")
+                continue
+            records.append(record)
+
+    return records, errors

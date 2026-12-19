@@ -1,0 +1,104 @@
+"""Command line entry point: `ops-auto`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from .alerts import alert_payload
+from .api_client import ApiError, post_json
+from .ingest import load_maintenance, load_trips
+from .report import build_summary, render_markdown
+
+
+def _load(args):
+    trips, errors = load_trips(args.trips)
+    maintenance = []
+    if args.maintenance:
+        maintenance, maint_errors = load_maintenance(args.maintenance)
+        errors += maint_errors
+    return build_summary(trips, maintenance), errors
+
+
+def cmd_report(args) -> int:
+    summary, errors = _load(args)
+    if args.format == "json":
+        text = json.dumps({"summary": summary.to_dict(), "errors": errors}, indent=2)
+    else:
+        text = render_markdown(summary, errors)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        print(f"wrote {args.out}")
+    else:
+        print(text, end="" if text.endswith("\n") else "\n")
+    return 0
+
+
+def cmd_validate(args) -> int:
+    trips, errors = load_trips(args.trips)
+    print(f"{len(trips)} trips loaded, {len(errors)} row problem(s)")
+    for error in errors:
+        print(f"  {error}")
+    return 1 if errors and args.strict else 0
+
+
+def cmd_notify(args) -> int:
+    summary, _errors = _load(args)
+    payload = alert_payload(summary)
+    token = os.environ.get("OPS_WEBHOOK_TOKEN")
+    try:
+        result = post_json(args.webhook, payload, token=token, dry_run=args.dry_run)
+    except ApiError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if args.dry_run:
+        print("dry run, payload that would be sent:")
+        print(result.body)
+    else:
+        print(f"webhook answered {result.status} after {result.attempts} attempt(s)")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ops-auto",
+        description="Fleet/ERP operations reporting from plain CSV exports.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    report = sub.add_parser("report", help="build the daily summary")
+    report.add_argument("trips", help="trips CSV export")
+    report.add_argument("--maintenance", help="maintenance CSV export")
+    report.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    report.add_argument("--out", help="write to this file instead of stdout")
+    report.set_defaults(func=cmd_report)
+
+    validate = sub.add_parser("validate", help="check an export before reporting")
+    validate.add_argument("trips", help="trips CSV export")
+    validate.add_argument("--strict", action="store_true", help="exit 1 on any bad row")
+    validate.set_defaults(func=cmd_validate)
+
+    notify = sub.add_parser("notify", help="send the summary to a webhook")
+    notify.add_argument("trips", help="trips CSV export")
+    notify.add_argument("--maintenance", help="maintenance CSV export")
+    notify.add_argument("--webhook", required=True, help="webhook URL (n8n, Slack, ...)")
+    notify.add_argument("--dry-run", action="store_true", help="print payload, send nothing")
+    notify.set_defaults(func=cmd_notify)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
