@@ -1,0 +1,135 @@
+# ops-automation-toolkit
+
+Small Python tools I use to turn fleet / ERP CSV exports into a daily
+operations summary, instead of cleaning the same spreadsheet by hand every
+morning.
+
+It reads a trips export (and optionally a maintenance export), checks the
+rows, and produces a short report: completed/open/cancelled trips, distance
+and fuel, the busiest vehicles, vehicles due or overdue for service, and a
+list of rows that need a human look — long trips, completed trips with no
+end time, distance with no fuel entry, that sort of thing.
+
+The summary can be printed as Markdown or JSON, or posted to a webhook, so
+it drops into an n8n workflow (or Slack/Teams) without much glue code.
+
+No third-party dependencies. Python 3.11+ standard library only, because
+this usually runs on a small VM or a spare office machine where I do not
+want to fight with package installs.
+
+## Quick start
+
+```bash
+git clone https://github.com/mubilalksa-dot/ops-automation-toolkit.git
+cd ops-automation-toolkit
+pip install -e .
+
+ops-auto report examples/trips.csv --maintenance examples/maintenance.csv
+```
+
+Output (sample data in `examples/`, all fictional):
+
+```text
+# Daily operations summary
+
+- Trips: 7 (5 completed, 1 open, 1 cancelled)
+- Distance (completed): 1,895.0 km
+- Fuel (completed): 396.0 L
+- Fuel use: 20.9 L/100 km
+...
+```
+
+## Commands
+
+```bash
+# Markdown report to stdout, or --out report.md
+ops-auto report trips.csv --maintenance maintenance.csv
+
+# Same thing as JSON, for another script to consume
+ops-auto report trips.csv --format json
+
+# Check an export first; --strict exits non-zero if any row is bad
+ops-auto validate trips.csv --strict
+
+# Post the summary to a webhook (n8n example in examples/)
+ops-auto notify trips.csv --maintenance maintenance.csv \
+  --webhook https://your-n8n.example/webhook/ops-daily
+
+# See the payload without sending anything
+ops-auto notify trips.csv --webhook https://example.invalid --dry-run
+```
+
+If the webhook needs a bearer token, set `OPS_WEBHOOK_TOKEN` in the
+environment. Nothing secret is read from files or command-line arguments,
+so tokens do not end up in shell history.
+
+## Input format
+
+Trips CSV — required columns:
+
+| Column | Notes |
+| --- | --- |
+| `trip_id` | duplicates are skipped and reported |
+| `driver` | free text |
+| `vehicle` | plate or fleet id, free text |
+| `started_at` | `2026-12-01 06:30` or ISO format |
+| `ended_at` | may be blank for open trips |
+| `distance_km` | thousands separators are fine (`1,240`) |
+| `fuel_litres` | may be blank/0, flagged if distance was recorded |
+| `status` | `completed`, `cancelled`, anything else counts as open |
+
+Maintenance CSV: `vehicle,current_km,last_service_km,interval_km`.
+Vehicles within 500 km of their service interval are listed as due soon,
+past it as overdue.
+
+Bad rows never crash the report. They are collected and printed at the
+bottom under "Rows skipped while loading", because in practice one broken
+export row should not block the whole morning summary.
+
+## How I run it
+
+Cron on a small VM, early morning, after the ERP export lands in a shared
+folder:
+
+```cron
+30 5 * * 0-4  cd /opt/ops-automation-toolkit && .venv/bin/ops-auto notify \
+  /data/exports/trips.csv --maintenance /data/exports/maintenance.csv \
+  --webhook "$OPS_WEBHOOK_URL" >> /var/log/ops-auto.log 2>&1
+```
+
+(Sunday–Thursday, matching the working week here.) The webhook goes to an
+n8n workflow that formats the headline and posts it to the ops group;
+`examples/n8n-webhook-workflow.json` is a sanitised version of that flow.
+
+There is also a Dockerfile if you would rather run it in a container:
+
+```bash
+docker build -t ops-auto .
+docker run --rm -v "$PWD/examples:/data:ro" ops-auto \
+  report /data/trips.csv --maintenance /data/maintenance.csv
+```
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Tests cover the CSV edge cases I have actually hit (duplicates after a
+re-export, blank ids, comma-formatted numbers, mixed date formats) plus
+the summary maths. CI runs them on Python 3.11 and 3.12.
+
+## Limitations / things I want to add
+
+- CSV only for now. The ERP also offers an API, but the export is what the
+  ops team already trusts, so that came first.
+- Fuel use is a blunt average. Per-vehicle baselines would catch slow
+  leaks and siphoning better than one fleet-wide number.
+- No database. Each run is stateless, which keeps it simple but means no
+  week-over-week trend yet.
+- Timezones are taken as-is from the export. Fine while everything is
+  local, worth fixing before any cross-border work.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).

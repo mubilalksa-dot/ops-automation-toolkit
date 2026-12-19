@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ops-automation-toolkit"
+version = "0.2.0"
+description = "Small command line tools for fleet and ERP operations reporting"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Muhammad Bilal" }]
+dependencies = []
+
+[project.scripts]
+ops-auto = "ops_automation.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
