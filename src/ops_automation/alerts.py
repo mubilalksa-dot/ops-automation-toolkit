@@ -7,7 +7,13 @@ from .report import Summary
 
 def alert_payload(summary: Summary, source: str = "ops-automation-toolkit") -> dict:
     overdue = [m for m in summary.maintenance if m["state"] == "overdue"]
-    severity = "high" if overdue else "normal" if summary.flags else "low"
+    severity = (
+        "high"
+        if overdue
+        else "normal"
+        if summary.flags or summary.fuel_outliers
+        else "low"
+    )
 
     headline = (
         f"{summary.trips_completed}/{summary.trips_total} trips completed, "
@@ -21,6 +27,7 @@ def alert_payload(summary: Summary, source: str = "ops-automation-toolkit") -> d
         "severity": severity,
         "headline": headline,
         "flags": summary.flags,
+        "fuel_outliers": summary.fuel_outliers,
         "maintenance": summary.maintenance,
         "summary": summary.to_dict(),
     }

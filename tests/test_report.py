@@ -47,6 +47,53 @@ class SummaryTests(unittest.TestCase):
             [m["vehicle"] for m in summary.maintenance], ["TRK-3", "TRK-2"]
         )
 
+    def test_fuel_outlier_flagged_against_fleet_median(self):
+        # Median of 20, 20 and 32 L/100 km is 20; 32 is 60% above it.
+        summary = build_summary(
+            [
+                trip("T-1", distance=300, fuel=60, vehicle="TRK-1"),
+                trip("T-2", distance=300, fuel=60, vehicle="TRK-2"),
+                trip("T-3", distance=300, fuel=96, vehicle="TRK-3"),
+            ]
+        )
+        self.assertEqual(len(summary.fuel_outliers), 1)
+        outlier = summary.fuel_outliers[0]
+        self.assertEqual(outlier["vehicle"], "TRK-3")
+        self.assertAlmostEqual(outlier["fuel_per_100km"], 32.0)
+        self.assertAlmostEqual(outlier["fleet_median_per_100km"], 20.0)
+        self.assertAlmostEqual(outlier["pct_above_median"], 60.0)
+        self.assertIn("Fuel outliers", render_markdown(summary))
+        self.assertEqual(alert_payload(summary)["fuel_outliers"], summary.fuel_outliers)
+
+    def test_fuel_outlier_needs_minimum_distance(self):
+        # TRK-3 looks thirsty but only covered 40 km, below the 100 km
+        # guard, so it is left out of the median and the flags.
+        summary = build_summary(
+            [
+                trip("T-1", distance=300, fuel=60, vehicle="TRK-1"),
+                trip("T-2", distance=300, fuel=60, vehicle="TRK-2"),
+                trip("T-3", distance=40, fuel=40, vehicle="TRK-3"),
+            ]
+        )
+        self.assertEqual(summary.fuel_outliers, [])
+
+    def test_fuel_outlier_needs_two_eligible_vehicles(self):
+        summary = build_summary([trip("T-1", distance=300, fuel=120)])
+        self.assertEqual(summary.fuel_outliers, [])
+
+    def test_fuel_rates_aggregate_per_vehicle(self):
+        # Two ordinary trips for TRK-3 average out to a normal rate, so
+        # neither trip on its own should flag the vehicle.
+        summary = build_summary(
+            [
+                trip("T-1", distance=300, fuel=60, vehicle="TRK-1"),
+                trip("T-2", distance=300, fuel=60, vehicle="TRK-2"),
+                trip("T-3", distance=150, fuel=60, vehicle="TRK-3"),
+                trip("T-4", distance=150, fuel=0, vehicle="TRK-3"),
+            ]
+        )
+        self.assertEqual(summary.fuel_outliers, [])
+
     def test_markdown_and_alert_payload(self):
         summary = build_summary([trip("T-1")])
         text = render_markdown(summary, errors=["line 4: duplicate"])

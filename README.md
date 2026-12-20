@@ -10,6 +10,12 @@ and fuel, the busiest vehicles, vehicles due or overdue for service, and a
 list of rows that need a human look — long trips, completed trips with no
 end time, distance with no fuel entry, that sort of thing.
 
+Per vehicle, the report also compares fuel use against the fleet median:
+a vehicle more than 25% above the median is listed under "Fuel outliers",
+provided it covered at least 100 km of completed trips — so one short trip
+cannot flag a vehicle. That is the check that catches a slow leak or a
+vehicle that is suddenly drinking fuel, which one fleet-wide average hides.
+
 The summary can be printed as Markdown or JSON, or posted to a webhook, so
 it drops into an n8n workflow (or Slack/Teams) without much glue code.
 
@@ -123,8 +129,9 @@ the summary maths. CI runs them on Python 3.11 and 3.12.
 
 - CSV only for now. The ERP also offers an API, but the export is what the
   ops team already trusts, so that came first.
-- Fuel use is a blunt average. Per-vehicle baselines would catch slow
-  leaks and siphoning better than one fleet-wide number.
+- Fuel outliers compare each vehicle with the same day's fleet median.
+  A baseline built from a vehicle's own history would be sharper, but that
+  needs stored history (see the next point).
 - No database. Each run is stateless, which keeps it simple but means no
   week-over-week trend yet.
 - Timezones are taken as-is from the export. Fine while everything is

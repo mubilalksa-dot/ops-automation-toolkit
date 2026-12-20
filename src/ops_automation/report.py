@@ -4,10 +4,17 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from statistics import median
 
 from .ingest import MaintenanceRecord, Trip
 
 LONG_TRIP_HOURS = 12
+# A vehicle is only compared once it has covered at least this much
+# completed distance, so one short trip cannot make it look thirsty.
+FUEL_MIN_DISTANCE_KM = 100.0
+# Flag a vehicle when its fuel use is more than this fraction above the
+# fleet median (0.25 = 25% above the median).
+FUEL_FLAG_RATIO = 1.25
 
 
 @dataclass
@@ -21,18 +28,63 @@ class Summary:
     fuel_per_100km: float | None = None
     busiest_vehicles: list[dict] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
+    fuel_outliers: list[dict] = field(default_factory=list)
     maintenance: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
+def _fuel_outliers(
+    per_vehicle: dict[str, tuple[float, float]],
+    *,
+    min_distance_km: float = FUEL_MIN_DISTANCE_KM,
+    flag_ratio: float = FUEL_FLAG_RATIO,
+) -> list[dict]:
+    """Vehicles using far more fuel than the fleet median.
+
+    ``per_vehicle`` maps a vehicle to ``(distance_km, fuel_litres)`` over
+    completed trips. Only vehicles at or above ``min_distance_km`` take
+    part — both in the median and in the flags — and at least two such
+    vehicles are needed before a median means anything.
+    """
+    rates: dict[str, float] = {}
+    for vehicle, (distance, fuel) in per_vehicle.items():
+        if distance >= min_distance_km and distance > 0:
+            rates[vehicle] = fuel / distance * 100
+    if len(rates) < 2:
+        return []
+    fleet_median = median(rates.values())
+    if fleet_median <= 0:
+        return []
+    outliers = []
+    for vehicle, rate in rates.items():
+        if rate > fleet_median * flag_ratio:
+            distance, fuel = per_vehicle[vehicle]
+            outliers.append(
+                {
+                    "vehicle": vehicle,
+                    "distance_km": round(distance, 1),
+                    "fuel_litres": round(fuel, 1),
+                    "fuel_per_100km": round(rate, 2),
+                    "fleet_median_per_100km": round(fleet_median, 2),
+                    "pct_above_median": round((rate / fleet_median - 1) * 100, 1),
+                }
+            )
+    outliers.sort(key=lambda item: item["fuel_per_100km"], reverse=True)
+    return outliers
+
+
 def build_summary(
     trips: list[Trip],
     maintenance: list[MaintenanceRecord] | None = None,
+    *,
+    fuel_min_distance_km: float = FUEL_MIN_DISTANCE_KM,
+    fuel_flag_ratio: float = FUEL_FLAG_RATIO,
 ) -> Summary:
     summary = Summary(trips_total=len(trips))
     by_vehicle: Counter[str] = Counter()
+    fuel_by_vehicle: dict[str, tuple[float, float]] = {}
 
     for trip in trips:
         by_vehicle[trip.vehicle] += 1
@@ -40,6 +92,11 @@ def build_summary(
             summary.trips_completed += 1
             summary.distance_km += trip.distance_km
             summary.fuel_litres += trip.fuel_litres
+            distance, fuel = fuel_by_vehicle.get(trip.vehicle, (0.0, 0.0))
+            fuel_by_vehicle[trip.vehicle] = (
+                distance + trip.distance_km,
+                fuel + trip.fuel_litres,
+            )
         elif trip.status == "cancelled":
             summary.trips_cancelled += 1
         else:
@@ -63,6 +120,11 @@ def build_summary(
         {"vehicle": vehicle, "trips": count}
         for vehicle, count in by_vehicle.most_common(5)
     ]
+    summary.fuel_outliers = _fuel_outliers(
+        fuel_by_vehicle,
+        min_distance_km=fuel_min_distance_km,
+        flag_ratio=fuel_flag_ratio,
+    )
 
     for record in maintenance or []:
         if record.state == "ok":
@@ -99,6 +161,16 @@ def render_markdown(summary: Summary, errors: list[str] | None = None) -> str:
             f"{'s' if item['trips'] != 1 else ''}"
             for item in summary.busiest_vehicles
         ]
+
+    if summary.fuel_outliers:
+        lines += ["", "## Fuel outliers", ""]
+        for item in summary.fuel_outliers:
+            lines.append(
+                f"- {item['vehicle']}: {item['fuel_per_100km']} L/100 km "
+                f"({item['pct_above_median']}% above fleet median "
+                f"{item['fleet_median_per_100km']} L/100 km, "
+                f"{item['distance_km']:,.1f} km)"
+            )
 
     if summary.maintenance:
         lines += ["", "## Maintenance watch", ""]
