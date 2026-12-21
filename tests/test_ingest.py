@@ -65,6 +65,18 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual([r.state for r in records], ["ok", "due-soon", "overdue"])
 
+    def test_due_soon_window_is_configurable(self):
+        path = write_csv(
+            "vehicle,current_km,last_service_km,interval_km\n"
+            "TRK-1,109200,100000,10000\n"
+        )
+        records, _ = load_maintenance(path)
+        self.assertEqual([r.state for r in records], ["ok"])
+        records, _ = load_maintenance(path, due_soon_km=1000)
+        self.assertEqual([r.state for r in records], ["due-soon"])
+        with self.assertRaises(ValueError):
+            load_maintenance(path, due_soon_km=-1)
+
 
 if __name__ == "__main__":
     unittest.main()

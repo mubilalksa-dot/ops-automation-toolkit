@@ -9,17 +9,60 @@ import sys
 
 from .alerts import alert_payload
 from .api_client import ApiError, post_json
-from .ingest import load_maintenance, load_trips
-from .report import build_summary, render_markdown
+from .ingest import DUE_SOON_KM, load_maintenance, load_trips
+from .report import LONG_TRIP_HOURS, build_summary, render_markdown
+
+
+def _positive_float(raw: str) -> float:
+    value = float(raw)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return value
+
+
+def _non_negative_float(raw: str) -> float:
+    value = float(raw)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return value
+
+
+def _add_threshold_args(parser) -> None:
+    parser.add_argument(
+        "--long-trip-hours",
+        type=_positive_float,
+        default=LONG_TRIP_HOURS,
+        help=(
+            "flag trips longer than this many hours "
+            f"(default: {LONG_TRIP_HOURS:g})"
+        ),
+    )
+    parser.add_argument(
+        "--maintenance-due-soon-km",
+        type=_non_negative_float,
+        default=DUE_SOON_KM,
+        help=(
+            "list a vehicle as due soon once it is within this many km "
+            f"of its service interval (default: {DUE_SOON_KM:g})"
+        ),
+    )
 
 
 def _load(args):
     trips, errors = load_trips(args.trips)
     maintenance = []
     if args.maintenance:
-        maintenance, maint_errors = load_maintenance(args.maintenance)
+        maintenance, maint_errors = load_maintenance(
+            args.maintenance,
+            due_soon_km=getattr(args, "maintenance_due_soon_km", DUE_SOON_KM),
+        )
         errors += maint_errors
-    return build_summary(trips, maintenance), errors
+    summary = build_summary(
+        trips,
+        maintenance,
+        long_trip_hours=getattr(args, "long_trip_hours", LONG_TRIP_HOURS),
+    )
+    return summary, errors
 
 
 def cmd_report(args) -> int:
@@ -74,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--maintenance", help="maintenance CSV export")
     report.add_argument("--format", choices=["markdown", "json"], default="markdown")
     report.add_argument("--out", help="write to this file instead of stdout")
+    _add_threshold_args(report)
     report.set_defaults(func=cmd_report)
 
     validate = sub.add_parser("validate", help="check an export before reporting")
@@ -86,6 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     notify.add_argument("--maintenance", help="maintenance CSV export")
     notify.add_argument("--webhook", required=True, help="webhook URL (n8n, Slack, ...)")
     notify.add_argument("--dry-run", action="store_true", help="print payload, send nothing")
+    _add_threshold_args(notify)
     notify.set_defaults(func=cmd_notify)
 
     return parser

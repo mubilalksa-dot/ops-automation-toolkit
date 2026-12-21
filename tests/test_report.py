@@ -34,6 +34,34 @@ class SummaryTests(unittest.TestCase):
         summary = build_summary([trip("T-1", hours=14), trip("T-2", hours=None)])
         self.assertEqual(len(summary.flags), 2)
 
+    def test_long_trip_threshold_is_configurable(self):
+        # An 8-hour trip is fine under the 12-hour default...
+        self.assertEqual(build_summary([trip("T-1", hours=8)]).flags, [])
+        # ...but flagged when the threshold is lowered to 6 hours.
+        summary = build_summary([trip("T-1", hours=8)], long_trip_hours=6)
+        self.assertEqual(len(summary.flags), 1)
+        self.assertIn("8.0h on the road", summary.flags[0])
+        # A trip exactly at the threshold is not over it.
+        self.assertEqual(
+            build_summary([trip("T-1", hours=6)], long_trip_hours=6).flags, []
+        )
+
+    def test_long_trip_threshold_must_be_positive(self):
+        with self.assertRaises(ValueError):
+            build_summary([trip("T-1")], long_trip_hours=0)
+
+    def test_maintenance_due_soon_window_is_configurable(self):
+        # 800 km remaining: ok under the 500 km default window...
+        record = MaintenanceRecord("TRK-1", 109200, 100000, 10000)
+        self.assertEqual(build_summary([], [record]).maintenance, [])
+        # ...due soon under a 1,000 km window.
+        wide = MaintenanceRecord("TRK-1", 109200, 100000, 10000, due_soon_km=1000)
+        summary = build_summary([], [wide])
+        self.assertEqual([m["state"] for m in summary.maintenance], ["due-soon"])
+        # And 300 km remaining stays ok under a narrow 200 km window.
+        narrow = MaintenanceRecord("TRK-1", 109700, 100000, 10000, due_soon_km=200)
+        self.assertEqual(build_summary([], [narrow]).maintenance, [])
+
     def test_maintenance_watch_sorted_by_urgency(self):
         summary = build_summary(
             [],

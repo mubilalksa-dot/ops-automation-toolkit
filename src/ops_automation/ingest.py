@@ -32,12 +32,18 @@ class Trip:
         return (self.ended_at - self.started_at).total_seconds() / 3600
 
 
+# A vehicle counts as due soon once it is within this many km of its
+# service interval. Configurable via --maintenance-due-soon-km.
+DUE_SOON_KM = 500.0
+
+
 @dataclass(frozen=True)
 class MaintenanceRecord:
     vehicle: str
     current_km: float
     last_service_km: float
     interval_km: float
+    due_soon_km: float = DUE_SOON_KM
 
     @property
     def km_since_service(self) -> float:
@@ -51,7 +57,7 @@ class MaintenanceRecord:
     def state(self) -> str:
         if self.km_remaining < 0:
             return "overdue"
-        if self.km_remaining <= 500:
+        if self.km_remaining <= self.due_soon_km:
             return "due-soon"
         return "ok"
 
@@ -111,7 +117,11 @@ def load_trips(path: str | Path) -> tuple[list[Trip], list[str]]:
     return trips, errors
 
 
-def load_maintenance(path: str | Path) -> tuple[list[MaintenanceRecord], list[str]]:
+def load_maintenance(
+    path: str | Path, *, due_soon_km: float = DUE_SOON_KM
+) -> tuple[list[MaintenanceRecord], list[str]]:
+    if due_soon_km < 0:
+        raise ValueError("due_soon_km must be 0 or more")
     records: list[MaintenanceRecord] = []
     errors: list[str] = []
 
@@ -124,6 +134,7 @@ def load_maintenance(path: str | Path) -> tuple[list[MaintenanceRecord], list[st
                     current_km=_number(row.get("current_km") or "0"),
                     last_service_km=_number(row.get("last_service_km") or "0"),
                     interval_km=_number(row.get("interval_km") or "10000"),
+                    due_soon_km=due_soon_km,
                 )
             except (TypeError, ValueError) as exc:
                 errors.append(f"line {line}: {exc}")

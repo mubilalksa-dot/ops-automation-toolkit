@@ -81,7 +81,10 @@ def build_summary(
     *,
     fuel_min_distance_km: float = FUEL_MIN_DISTANCE_KM,
     fuel_flag_ratio: float = FUEL_FLAG_RATIO,
+    long_trip_hours: float = LONG_TRIP_HOURS,
 ) -> Summary:
+    if long_trip_hours <= 0:
+        raise ValueError("long_trip_hours must be more than 0")
     summary = Summary(trips_total=len(trips))
     by_vehicle: Counter[str] = Counter()
     fuel_by_vehicle: dict[str, tuple[float, float]] = {}
@@ -105,7 +108,7 @@ def build_summary(
         hours = trip.duration_hours
         if trip.status == "completed" and hours is None:
             summary.flags.append(f"{trip.trip_id}: completed but no end time")
-        elif hours is not None and hours > LONG_TRIP_HOURS:
+        elif hours is not None and hours > long_trip_hours:
             summary.flags.append(
                 f"{trip.trip_id}: {hours:.1f}h on the road ({trip.driver}, {trip.vehicle})"
             )

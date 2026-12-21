@@ -38,6 +38,20 @@ Notes for whoever is on call when the morning summary does not show up.
   export is only as fresh as the workshop's last update. Confirm with the
   workshop before escalating.
 
+## Tuning the thresholds
+
+Two thresholds are CLI options on `report` and `notify`, with the
+historical values as defaults:
+
+- `--long-trip-hours` (default 12) — trips longer than this are flagged.
+  Lower it for a fleet that mostly runs short city routes.
+- `--maintenance-due-soon-km` (default 500) — how far ahead of the
+  service interval a vehicle counts as due soon. Raise it if the
+  workshop needs more lead time to book a vehicle in.
+
+Change them in the cron command, not in the code, so the setting is
+visible where the job runs.
+
 ## Changing the schedule
 
 The cron entry lives on the VM, not in this repo. Keep the Sunday–Thursday
