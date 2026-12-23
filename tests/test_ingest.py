@@ -1,8 +1,9 @@
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
-from ops_automation.ingest import load_maintenance, load_trips
+from ops_automation.ingest import filter_trips, load_maintenance, load_trips
 
 HEADER = "trip_id,driver,vehicle,started_at,ended_at,distance_km,fuel_litres,status\n"
 
@@ -51,6 +52,50 @@ class LoadTripsTests(unittest.TestCase):
         )
         trips, _ = load_trips(path)
         self.assertEqual(trips[0].distance_km, 1240)
+
+
+MULTI_DAY = (
+    HEADER
+    + "T-1,Ahmed,TRK-101,2026-11-30 23:30,2026-12-01 01:00,100,24,completed\n"
+    + "T-2,Sara,TRK-102,2026-12-01 00:00,2026-12-01 02:00,100,24,completed\n"
+    + "T-3,Omar,TRK-103,2026-12-01 23:59,2026-12-02 01:00,100,24,completed\n"
+    + "T-4,Yusuf,TRK-101,2026-12-02 06:00,2026-12-02 09:00,100,24,completed\n"
+)
+
+
+class FilterTripsTests(unittest.TestCase):
+    def _trips(self):
+        trips, errors = load_trips(write_csv(MULTI_DAY))
+        self.assertEqual(errors, [])
+        return trips
+
+    def test_no_filter_returns_everything(self):
+        self.assertEqual(len(filter_trips(self._trips())), 4)
+
+    def test_on_date_keeps_only_that_calendar_day(self):
+        kept = filter_trips(self._trips(), on_date=date(2026, 12, 1))
+        # T-2 starts at 00:00 and T-3 at 23:59 on the day: both count.
+        # T-1 only ended on the day (started 30 Nov) and T-4 is the next day.
+        self.assertEqual([t.trip_id for t in kept], ["T-2", "T-3"])
+
+    def test_since_is_inclusive_of_the_boundary_day(self):
+        kept = filter_trips(self._trips(), since=date(2026, 12, 1))
+        self.assertEqual([t.trip_id for t in kept], ["T-2", "T-3", "T-4"])
+        kept = filter_trips(self._trips(), since=date(2026, 12, 2))
+        self.assertEqual([t.trip_id for t in kept], ["T-4"])
+
+    def test_date_with_no_trips_gives_empty_list(self):
+        self.assertEqual(
+            filter_trips(self._trips(), on_date=date(2026, 12, 25)), []
+        )
+
+    def test_on_date_and_since_together_are_rejected(self):
+        with self.assertRaises(ValueError):
+            filter_trips(
+                self._trips(),
+                on_date=date(2026, 12, 1),
+                since=date(2026, 12, 1),
+            )
 
 
 class MaintenanceTests(unittest.TestCase):

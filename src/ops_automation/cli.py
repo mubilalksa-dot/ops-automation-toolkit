@@ -6,10 +6,11 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime
 
 from .alerts import alert_payload
 from .api_client import ApiError, post_json
-from .ingest import DUE_SOON_KM, load_maintenance, load_trips
+from .ingest import DUE_SOON_KM, filter_trips, load_maintenance, load_trips
 from .report import LONG_TRIP_HOURS, build_summary, render_markdown
 
 
@@ -25,6 +26,33 @@ def _non_negative_float(raw: str) -> float:
     if value < 0:
         raise argparse.ArgumentTypeError("must be 0 or more")
     return value
+
+
+def _date_arg(raw: str):
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "must be a date in YYYY-MM-DD form"
+        ) from None
+
+
+def _add_date_args(parser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--date",
+        type=_date_arg,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="only include trips that started on this date",
+    )
+    group.add_argument(
+        "--since",
+        type=_date_arg,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="only include trips that started on or after this date",
+    )
 
 
 def _add_threshold_args(parser) -> None:
@@ -50,6 +78,11 @@ def _add_threshold_args(parser) -> None:
 
 def _load(args):
     trips, errors = load_trips(args.trips)
+    trips = filter_trips(
+        trips,
+        on_date=getattr(args, "date", None),
+        since=getattr(args, "since", None),
+    )
     maintenance = []
     if args.maintenance:
         maintenance, maint_errors = load_maintenance(
@@ -117,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--maintenance", help="maintenance CSV export")
     report.add_argument("--format", choices=["markdown", "json"], default="markdown")
     report.add_argument("--out", help="write to this file instead of stdout")
+    _add_date_args(report)
     _add_threshold_args(report)
     report.set_defaults(func=cmd_report)
 
@@ -130,6 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
     notify.add_argument("--maintenance", help="maintenance CSV export")
     notify.add_argument("--webhook", required=True, help="webhook URL (n8n, Slack, ...)")
     notify.add_argument("--dry-run", action="store_true", help="print payload, send nothing")
+    _add_date_args(notify)
     _add_threshold_args(notify)
     notify.set_defaults(func=cmd_notify)
 

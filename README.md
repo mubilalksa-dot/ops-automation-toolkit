@@ -62,6 +62,11 @@ ops-auto validate trips.csv --strict
 ops-auto report trips.csv --maintenance maintenance.csv \
   --long-trip-hours 8 --maintenance-due-soon-km 1000
 
+# One day out of a multi-day export, without editing the CSV first
+# (--since YYYY-MM-DD keeps that day and everything after it instead;
+# the two options cannot be combined, and both work on notify too)
+ops-auto report trips.csv --date 2026-12-01
+
 # Post the summary to a webhook (n8n example in examples/)
 ops-auto notify trips.csv --maintenance maintenance.csv \
   --webhook https://your-n8n.example/webhook/ops-daily
@@ -105,6 +110,12 @@ jobs behave exactly as before:
 
 `--long-trip-hours` must be more than 0 and `--maintenance-due-soon-km`
 must be 0 or more; anything else is rejected before the report runs.
+
+Exports often cover more than one day. `--date YYYY-MM-DD` keeps only
+the trips that started on that calendar day, and `--since YYYY-MM-DD`
+keeps trips that started on or after it; filtering is by start date, so
+a trip that started the day before but ended after midnight belongs to
+the day it started. With neither option, every row is used, as before.
 
 Bad rows never crash the report. They are collected and printed at the
 bottom under "Rows skipped while loading", because in practice one broken

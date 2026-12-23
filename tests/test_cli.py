@@ -1,6 +1,11 @@
+import io
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from datetime import date
+from pathlib import Path
 
-from ops_automation.cli import build_parser
+from ops_automation.cli import build_parser, main
 
 
 class ThresholdOptionTests(unittest.TestCase):
@@ -38,6 +43,64 @@ class ThresholdOptionTests(unittest.TestCase):
             parser.parse_args(
                 ["report", "trips.csv", "--maintenance-due-soon-km", "-1"]
             )
+
+
+class DateOptionTests(unittest.TestCase):
+    def test_date_defaults_are_unfiltered(self):
+        for argv in (
+            ["report", "trips.csv"],
+            ["notify", "trips.csv", "--webhook", "https://example.invalid"],
+        ):
+            args = build_parser().parse_args(argv)
+            self.assertIsNone(args.date)
+            self.assertIsNone(args.since)
+
+    def test_date_and_since_parse_to_dates(self):
+        args = build_parser().parse_args(
+            ["report", "trips.csv", "--date", "2026-12-01"]
+        )
+        self.assertEqual(args.date, date(2026, 12, 1))
+        args = build_parser().parse_args(
+            ["report", "trips.csv", "--since", "2026-11-30"]
+        )
+        self.assertEqual(args.since, date(2026, 11, 30))
+
+    def test_invalid_dates_are_rejected(self):
+        parser = build_parser()
+        for bad in ("2026-13-01", "01/12/2026", "yesterday"):
+            with self.assertRaises(SystemExit):
+                parser.parse_args(["report", "trips.csv", "--date", bad])
+
+    def test_date_and_since_cannot_be_combined(self):
+        with self.assertRaises(SystemExit):
+            build_parser().parse_args(
+                [
+                    "report",
+                    "trips.csv",
+                    "--date",
+                    "2026-12-01",
+                    "--since",
+                    "2026-11-30",
+                ]
+            )
+
+    def test_report_date_filter_end_to_end(self):
+        handle = tempfile.NamedTemporaryFile(
+            "w", suffix=".csv", delete=False, encoding="utf-8"
+        )
+        handle.write(
+            "trip_id,driver,vehicle,started_at,ended_at,distance_km,"
+            "fuel_litres,status\n"
+            "T-1,Ahmed,TRK-101,2026-11-30 06:30,2026-11-30 11:00,320,74,completed\n"
+            "T-2,Sara,TRK-102,2026-12-01 06:30,2026-12-01 11:00,320,74,completed\n"
+            "T-3,Omar,TRK-103,2026-12-02 06:30,2026-12-02 11:00,320,74,completed\n"
+        )
+        handle.close()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["report", str(Path(handle.name)), "--date", "2026-12-01"])
+        self.assertEqual(code, 0)
+        self.assertIn("Trips: 1 (1 completed", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -38,6 +38,22 @@ Notes for whoever is on call when the morning summary does not show up.
   export is only as fresh as the workshop's last update. Confirm with the
   workshop before escalating.
 
+## The export covers several days
+
+Do not hand-edit the CSV. Filter by start date instead:
+
+```bash
+# Just one day
+ops-auto report /data/exports/trips.csv --date 2026-12-01
+
+# That day onwards (for catching up after a missed morning)
+ops-auto report /data/exports/trips.csv --since 2026-12-01
+```
+
+A trip belongs to the day it started, even if it ended after midnight.
+`--date` and `--since` cannot be used together, and both also work on
+`notify`.
+
 ## Tuning the thresholds
 
 Two thresholds are CLI options on `report` and `notify`, with the

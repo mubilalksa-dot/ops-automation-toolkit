@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 
@@ -115,6 +115,29 @@ def load_trips(path: str | Path) -> tuple[list[Trip], list[str]]:
             trips.append(trip)
 
     return trips, errors
+
+
+def filter_trips(
+    trips: list[Trip],
+    *,
+    on_date: date | None = None,
+    since: date | None = None,
+) -> list[Trip]:
+    """Keep only trips that started on / after the requested date(s).
+
+    Filtering is by the calendar date of ``started_at``, so a trip that
+    starts at 23:59 on the requested day counts for that day, and a trip
+    that starts the day before does not — even if it ended after midnight.
+    ``on_date`` and ``since`` are alternatives; passing both is an error.
+    With neither, the trips are returned unchanged.
+    """
+    if on_date is not None and since is not None:
+        raise ValueError("pass either on_date or since, not both")
+    if on_date is not None:
+        return [trip for trip in trips if trip.started_at.date() == on_date]
+    if since is not None:
+        return [trip for trip in trips if trip.started_at.date() >= since]
+    return list(trips)
 
 
 def load_maintenance(
