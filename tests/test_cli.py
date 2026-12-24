@@ -103,5 +103,42 @@ class DateOptionTests(unittest.TestCase):
         self.assertIn("Trips: 1 (1 completed", out.getvalue())
 
 
+class CompareOptionTests(unittest.TestCase):
+    def _write_csv(self, rows):
+        handle = tempfile.NamedTemporaryFile(
+            "w", suffix=".csv", delete=False, encoding="utf-8"
+        )
+        handle.write(
+            "trip_id,driver,vehicle,started_at,ended_at,distance_km,"
+            "fuel_litres,status\n" + rows
+        )
+        handle.close()
+        return str(Path(handle.name))
+
+    def test_compare_defaults_to_none(self):
+        for argv in (
+            ["report", "trips.csv"],
+            ["notify", "trips.csv", "--webhook", "https://example.invalid"],
+        ):
+            self.assertIsNone(build_parser().parse_args(argv).compare)
+
+    def test_report_compare_end_to_end(self):
+        current = self._write_csv(
+            "T-1,Ahmed,TRK-101,2026-12-01 06:30,2026-12-01 11:00,300,60,completed\n"
+            "T-2,Sara,TRK-102,2026-12-01 06:30,2026-12-01 11:00,300,60,completed\n"
+        )
+        previous = self._write_csv(
+            "P-1,Ahmed,TRK-101,2026-11-30 06:30,2026-11-30 11:00,300,60,completed\n"
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["report", current, "--compare", previous])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("Compared with previous period", text)
+        self.assertIn("Trips: 2 vs 1 (+1, +100.0%)", text)
+        self.assertIn("Distance (completed): 600.0 km vs 300.0 km", text)
+
+
 if __name__ == "__main__":
     unittest.main()

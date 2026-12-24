@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 from ops_automation.alerts import alert_payload
 from ops_automation.ingest import MaintenanceRecord, Trip
-from ops_automation.report import build_summary, render_markdown
+from ops_automation.report import build_summary, build_trend, render_markdown
 
 
 def trip(trip_id, status="completed", hours=5, distance=300, fuel=70, vehicle="TRK-101"):
@@ -121,6 +121,35 @@ class SummaryTests(unittest.TestCase):
             ]
         )
         self.assertEqual(summary.fuel_outliers, [])
+
+    def test_trend_deltas_and_percentages(self):
+        previous = build_summary(
+            [trip("P-1"), trip("P-2", status="cancelled")]
+        )
+        current = build_summary([trip("T-1"), trip("T-2"), trip("T-3")])
+        current.trend = build_trend(current, previous)
+        trend = current.trend
+        self.assertEqual(trend["trips_total"], {"current": 3, "previous": 2, "delta": 1, "pct_change": 50.0})
+        self.assertEqual(trend["trips_completed"]["delta"], 2)
+        self.assertEqual(trend["distance_km"]["current"], 900.0)
+        self.assertEqual(trend["distance_km"]["previous"], 300.0)
+        self.assertEqual(trend["distance_km"]["pct_change"], 200.0)
+        self.assertIn("Compared with previous period", render_markdown(current))
+        self.assertEqual(alert_payload(current)["trend"], trend)
+
+    def test_trend_pct_change_is_none_when_previous_is_zero(self):
+        previous = build_summary([])
+        current = build_summary([trip("T-1")])
+        trend = build_trend(current, previous)
+        self.assertEqual(trend["distance_km"]["delta"], 300.0)
+        self.assertIsNone(trend["distance_km"]["pct_change"])
+        self.assertIsNone(trend["fuel_per_100km"]["previous"])
+
+    def test_no_trend_section_without_compare(self):
+        summary = build_summary([trip("T-1")])
+        self.assertIsNone(summary.trend)
+        self.assertNotIn("Compared with previous period", render_markdown(summary))
+        self.assertNotIn("trend", alert_payload(summary))
 
     def test_markdown_and_alert_payload(self):
         summary = build_summary([trip("T-1")])
