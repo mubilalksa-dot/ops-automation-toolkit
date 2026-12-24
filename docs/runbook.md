@@ -54,6 +54,20 @@ A trip belongs to the day it started, even if it ended after midnight.
 `--date` and `--since` cannot be used together, and both also work on
 `notify`.
 
+## Comparing with the previous period
+
+Keep last week's (or yesterday's) export instead of overwriting it, then:
+
+```bash
+ops-auto report /data/exports/trips.csv \
+  --compare /data/exports/trips-previous.csv
+```
+
+The report gains a "Compared with previous period" section: trips,
+distance and fuel deltas with percentages. Nothing is stored — the
+previous file is the whole comparison — so name the files clearly by
+period. A missing percentage means the previous value was 0.
+
 ## Tuning the thresholds
 
 Two thresholds are CLI options on `report` and `notify`, with the
