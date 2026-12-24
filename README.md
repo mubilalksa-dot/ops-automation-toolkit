@@ -67,6 +67,11 @@ ops-auto report trips.csv --maintenance maintenance.csv \
 # the two options cannot be combined, and both work on notify too)
 ops-auto report trips.csv --date 2026-12-01
 
+# Compare with the previous period's export: deltas for trips,
+# distance and fuel use, with no database or stored history
+# (works on notify too; the previous CSV is used exactly as given)
+ops-auto report trips.csv --compare trips-previous.csv
+
 # Post the summary to a webhook (n8n example in examples/)
 ops-auto notify trips.csv --maintenance maintenance.csv \
   --webhook https://your-n8n.example/webhook/ops-daily
@@ -121,6 +126,15 @@ Bad rows never crash the report. They are collected and printed at the
 bottom under "Rows skipped while loading", because in practice one broken
 export row should not block the whole morning summary.
 
+`--compare PREVIOUS.csv` adds a "Compared with previous period" section
+with the change in trips, completed trips, distance, fuel and fuel use
+(L/100 km), each with its percentage change. It is stateless: the previous
+export is supplied on the command line and used exactly as given (the
+current period's `--date`/`--since` filter does not apply to it), and
+nothing is stored between runs. A percentage is omitted when the previous
+value is 0. In JSON output the same numbers appear under `trend`, and
+`notify` includes them in the webhook payload.
+
 ## How I run it
 
 Cron on a small VM, early morning, after the ERP export lands in a shared
@@ -161,8 +175,9 @@ the summary maths. CI runs them on Python 3.11 and 3.12.
 - Fuel outliers compare each vehicle with the same day's fleet median.
   A baseline built from a vehicle's own history would be sharper, but that
   needs stored history (see the next point).
-- No database. Each run is stateless, which keeps it simple but means no
-  week-over-week trend yet.
+- No database. Each run is stateless; the week-over-week trend works by
+  passing the previous period's export with `--compare`, not by storing
+  history.
 - Timezones are taken as-is from the export. Fine while everything is
   local, worth fixing before any cross-border work.
 
