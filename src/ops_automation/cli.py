@@ -11,7 +11,7 @@ from datetime import datetime
 from .alerts import alert_payload
 from .api_client import ApiError, post_json
 from .ingest import DUE_SOON_KM, filter_trips, load_maintenance, load_trips
-from .report import LONG_TRIP_HOURS, build_summary, render_markdown
+from .report import LONG_TRIP_HOURS, build_summary, build_trend, render_markdown
 
 
 def _positive_float(raw: str) -> float:
@@ -95,6 +95,18 @@ def _load(args):
         maintenance,
         long_trip_hours=getattr(args, "long_trip_hours", LONG_TRIP_HOURS),
     )
+    compare_path = getattr(args, "compare", None)
+    if compare_path:
+        # The previous period is used exactly as supplied: it is the
+        # caller's chosen comparison export, so the current period's
+        # --date/--since filter does not apply to it.
+        previous_trips, previous_errors = load_trips(compare_path)
+        errors += [f"previous period: {error}" for error in previous_errors]
+        previous_summary = build_summary(
+            previous_trips,
+            long_trip_hours=getattr(args, "long_trip_hours", LONG_TRIP_HOURS),
+        )
+        summary.trend = build_trend(summary, previous_summary)
     return summary, errors
 
 
@@ -150,6 +162,12 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--maintenance", help="maintenance CSV export")
     report.add_argument("--format", choices=["markdown", "json"], default="markdown")
     report.add_argument("--out", help="write to this file instead of stdout")
+    report.add_argument(
+        "--compare",
+        metavar="PREVIOUS_CSV",
+        help="previous period's trips CSV; adds deltas for trips, "
+        "distance and fuel use",
+    )
     _add_date_args(report)
     _add_threshold_args(report)
     report.set_defaults(func=cmd_report)
@@ -164,6 +182,11 @@ def build_parser() -> argparse.ArgumentParser:
     notify.add_argument("--maintenance", help="maintenance CSV export")
     notify.add_argument("--webhook", required=True, help="webhook URL (n8n, Slack, ...)")
     notify.add_argument("--dry-run", action="store_true", help="print payload, send nothing")
+    notify.add_argument(
+        "--compare",
+        metavar="PREVIOUS_CSV",
+        help="previous period's trips CSV; includes trend deltas in the payload",
+    )
     _add_date_args(notify)
     _add_threshold_args(notify)
     notify.set_defaults(func=cmd_notify)

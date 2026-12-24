@@ -30,6 +30,7 @@ class Summary:
     flags: list[str] = field(default_factory=list)
     fuel_outliers: list[dict] = field(default_factory=list)
     maintenance: list[dict] = field(default_factory=list)
+    trend: dict | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -144,6 +145,57 @@ def build_summary(
     return summary
 
 
+def _trend_metric(current, previous) -> dict:
+    delta = None
+    pct_change = None
+    if current is not None and previous is not None:
+        delta = round(current - previous, 2)
+        if previous != 0:
+            pct_change = round((current - previous) / previous * 100, 1)
+    return {
+        "current": current,
+        "previous": previous,
+        "delta": delta,
+        "pct_change": pct_change,
+    }
+
+
+def build_trend(current: Summary, previous: Summary) -> dict:
+    """Deltas between two summaries, for a stateless period comparison.
+
+    The caller supplies the previous period's export explicitly (there is
+    no database or stored history), builds its summary the same way, and
+    this compares the headline numbers. ``pct_change`` is ``None`` when
+    the previous value is 0, where a percentage would be meaningless.
+    """
+    return {
+        "trips_total": _trend_metric(current.trips_total, previous.trips_total),
+        "trips_completed": _trend_metric(
+            current.trips_completed, previous.trips_completed
+        ),
+        "distance_km": _trend_metric(current.distance_km, previous.distance_km),
+        "fuel_litres": _trend_metric(current.fuel_litres, previous.fuel_litres),
+        "fuel_per_100km": _trend_metric(
+            current.fuel_per_100km, previous.fuel_per_100km
+        ),
+    }
+
+
+def _format_trend(label: str, metric: dict, unit: str = "", decimals: int = 1) -> str:
+    current = metric["current"]
+    previous = metric["previous"]
+    if current is None or previous is None:
+        return f"- {label}: n/a (missing in one period)"
+    fmt = f",.{decimals}f"
+    text = f"- {label}: {current:{fmt}}{unit} vs {previous:{fmt}}{unit}"
+    if metric["delta"] is not None:
+        text += f" ({metric['delta']:+{fmt}}{unit}"
+        if metric["pct_change"] is not None:
+            text += f", {metric['pct_change']:+.1f}%"
+        text += ")"
+    return text
+
+
 def render_markdown(summary: Summary, errors: list[str] | None = None) -> str:
     lines = [
         "# Daily operations summary",
@@ -156,6 +208,28 @@ def render_markdown(summary: Summary, errors: list[str] | None = None) -> str:
     ]
     if summary.fuel_per_100km is not None:
         lines.append(f"- Fuel use: {summary.fuel_per_100km} L/100 km")
+
+    if summary.trend:
+        lines += ["", "## Compared with previous period", ""]
+        lines.append(
+            _format_trend("Trips", summary.trend["trips_total"], decimals=0)
+        )
+        lines.append(
+            _format_trend(
+                "Trips completed", summary.trend["trips_completed"], decimals=0
+            )
+        )
+        lines.append(
+            _format_trend("Distance (completed)", summary.trend["distance_km"], " km")
+        )
+        lines.append(
+            _format_trend("Fuel (completed)", summary.trend["fuel_litres"], " L")
+        )
+        lines.append(
+            _format_trend(
+                "Fuel use", summary.trend["fuel_per_100km"], " L/100 km", decimals=2
+            )
+        )
 
     if summary.busiest_vehicles:
         lines += ["", "## Busiest vehicles", ""]

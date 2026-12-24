@@ -22,7 +22,7 @@ def alert_payload(summary: Summary, source: str = "ops-automation-toolkit") -> d
     if overdue:
         headline += f" — {len(overdue)} vehicle(s) overdue for service"
 
-    return {
+    payload = {
         "source": source,
         "severity": severity,
         "headline": headline,
@@ -31,3 +31,6 @@ def alert_payload(summary: Summary, source: str = "ops-automation-toolkit") -> d
         "maintenance": summary.maintenance,
         "summary": summary.to_dict(),
     }
+    if summary.trend is not None:
+        payload["trend"] = summary.trend
+    return payload
