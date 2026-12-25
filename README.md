@@ -72,6 +72,10 @@ ops-auto report trips.csv --date 2026-12-01
 # (works on notify too; the previous CSV is used exactly as given)
 ops-auto report trips.csv --compare trips-previous.csv
 
+# Read the export's timestamps in a named timezone, so an export
+# stamped in UTC is dated by the local calendar day (notify too)
+ops-auto report trips.csv --tz Asia/Riyadh --date 2026-12-01
+
 # Post the summary to a webhook (n8n example in examples/)
 ops-auto notify trips.csv --maintenance maintenance.csv \
   --webhook https://your-n8n.example/webhook/ops-daily
@@ -126,6 +130,19 @@ Bad rows never crash the report. They are collected and printed at the
 bottom under "Rows skipped while loading", because in practice one broken
 export row should not block the whole morning summary.
 
+Timestamps are taken as-is by default: a naive `started_at` keeps its
+wall-clock time and an offset-aware one keeps its own offset, so
+`--date`/`--since` use whatever calendar the export itself used.
+`--tz TIMEZONE` (an IANA name such as `Asia/Riyadh` or `UTC`, on
+`report` and `notify`) pins the interpretation instead: naive
+timestamps are read as wall-clock time in that zone, and offset-aware
+timestamps are converted into it, so date filtering uses that zone's
+calendar day — a trip stamped `2026-11-30T22:30:00Z` belongs to
+1 December in Riyadh. Trip durations are unaffected, because both
+timestamps move together. An unknown timezone name is rejected before
+the report runs. With `--compare`, the same `--tz` applies to the
+previous period's export too.
+
 `--compare PREVIOUS.csv` adds a "Compared with previous period" section
 with the change in trips, completed trips, distance, fuel and fuel use
 (L/100 km), each with its percentage change. It is stateless: the previous
@@ -165,8 +182,9 @@ python -m unittest discover -s tests -v
 ```
 
 Tests cover the CSV edge cases I have actually hit (duplicates after a
-re-export, blank ids, comma-formatted numbers, mixed date formats) plus
-the summary maths. CI runs them on Python 3.11 and 3.12.
+re-export, blank ids, comma-formatted numbers, mixed date formats),
+timezone conversion for `--tz`, plus the summary maths. CI runs them on
+Python 3.11 and 3.12.
 
 ## Limitations / things I want to add
 
@@ -178,8 +196,8 @@ the summary maths. CI runs them on Python 3.11 and 3.12.
 - No database. Each run is stateless; the week-over-week trend works by
   passing the previous period's export with `--compare`, not by storing
   history.
-- Timezones are taken as-is from the export. Fine while everything is
-  local, worth fixing before any cross-border work.
+- One timezone per run. `--tz` interprets the whole export in a single
+  named zone; an export that mixes zones row by row is not handled.
 
 ## Licence
 
