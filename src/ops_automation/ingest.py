@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 @dataclass(frozen=True)
@@ -66,14 +67,33 @@ def _number(raw: str) -> float:
     return float(raw.replace(",", "").strip() or 0)
 
 
-def _moment(raw: str) -> datetime:
+def resolve_timezone(name: str) -> ZoneInfo:
+    """Look up an IANA timezone name (``Asia/Riyadh``, ``UTC``, ...)."""
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"unknown timezone: {name!r}") from exc
+
+
+def _moment(raw: str, tz: tzinfo | None = None) -> datetime:
     # Exports come in both "2026-12-01 06:30" and ISO form depending on
     # which screen they were pulled from.
     text = raw.strip().replace("Z", "+00:00")
-    return datetime.fromisoformat(text)
+    moment = datetime.fromisoformat(text)
+    if tz is None:
+        # Default, historical behaviour: timestamps are taken as-is.
+        return moment
+    if moment.tzinfo is None:
+        # A naive timestamp is read as wall-clock time in ``tz``.
+        return moment.replace(tzinfo=tz)
+    # An offset-aware timestamp names an absolute instant; express it
+    # in ``tz`` so date filtering uses that zone's calendar day.
+    return moment.astimezone(tz)
 
 
-def load_trips(path: str | Path) -> tuple[list[Trip], list[str]]:
+def load_trips(
+    path: str | Path, *, tz: tzinfo | None = None
+) -> tuple[list[Trip], list[str]]:
     trips: list[Trip] = []
     errors: list[str] = []
     seen: set[str] = set()
@@ -99,8 +119,8 @@ def load_trips(path: str | Path) -> tuple[list[Trip], list[str]]:
                     trip_id=trip_id,
                     driver=(row.get("driver") or "").strip(),
                     vehicle=(row.get("vehicle") or "").strip(),
-                    started_at=_moment(row["started_at"]),
-                    ended_at=_moment(ended_raw) if ended_raw else None,
+                    started_at=_moment(row["started_at"], tz),
+                    ended_at=_moment(ended_raw, tz) if ended_raw else None,
                     distance_km=_number(row.get("distance_km") or "0"),
                     fuel_litres=_number(row.get("fuel_litres") or "0"),
                     status=(row.get("status") or "").strip().lower(),
@@ -128,6 +148,8 @@ def filter_trips(
     Filtering is by the calendar date of ``started_at``, so a trip that
     starts at 23:59 on the requested day counts for that day, and a trip
     that starts the day before does not — even if it ended after midnight.
+    When the trips were loaded with a ``tz``, ``started_at`` is already
+    expressed in that zone, so the calendar date is that zone's date.
     ``on_date`` and ``since`` are alternatives; passing both is an error.
     With neither, the trips are returned unchanged.
     """

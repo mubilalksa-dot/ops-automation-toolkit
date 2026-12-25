@@ -10,7 +10,13 @@ from datetime import datetime
 
 from .alerts import alert_payload
 from .api_client import ApiError, post_json
-from .ingest import DUE_SOON_KM, filter_trips, load_maintenance, load_trips
+from .ingest import (
+    DUE_SOON_KM,
+    filter_trips,
+    load_maintenance,
+    load_trips,
+    resolve_timezone,
+)
 from .report import LONG_TRIP_HOURS, build_summary, build_trend, render_markdown
 
 
@@ -35,6 +41,29 @@ def _date_arg(raw: str):
         raise argparse.ArgumentTypeError(
             "must be a date in YYYY-MM-DD form"
         ) from None
+
+
+def _tz_arg(raw: str):
+    try:
+        return resolve_timezone(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"unknown timezone {raw!r} (use an IANA name such as Asia/Riyadh or UTC)"
+        ) from None
+
+
+def _add_tz_arg(parser) -> None:
+    parser.add_argument(
+        "--tz",
+        type=_tz_arg,
+        default=None,
+        metavar="TIMEZONE",
+        help="interpret export timestamps in this IANA timezone "
+        "(e.g. Asia/Riyadh); naive timestamps are read as wall-clock "
+        "time there and offset-aware ones are converted to it, so "
+        "--date/--since use that zone's calendar day "
+        "(default: timestamps are taken as-is)",
+    )
 
 
 def _add_date_args(parser) -> None:
@@ -77,7 +106,8 @@ def _add_threshold_args(parser) -> None:
 
 
 def _load(args):
-    trips, errors = load_trips(args.trips)
+    tz = getattr(args, "tz", None)
+    trips, errors = load_trips(args.trips, tz=tz)
     trips = filter_trips(
         trips,
         on_date=getattr(args, "date", None),
@@ -100,7 +130,7 @@ def _load(args):
         # The previous period is used exactly as supplied: it is the
         # caller's chosen comparison export, so the current period's
         # --date/--since filter does not apply to it.
-        previous_trips, previous_errors = load_trips(compare_path)
+        previous_trips, previous_errors = load_trips(compare_path, tz=tz)
         errors += [f"previous period: {error}" for error in previous_errors]
         previous_summary = build_summary(
             previous_trips,
@@ -170,6 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_date_args(report)
     _add_threshold_args(report)
+    _add_tz_arg(report)
     report.set_defaults(func=cmd_report)
 
     validate = sub.add_parser("validate", help="check an export before reporting")
@@ -189,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_date_args(notify)
     _add_threshold_args(notify)
+    _add_tz_arg(notify)
     notify.set_defaults(func=cmd_notify)
 
     return parser
