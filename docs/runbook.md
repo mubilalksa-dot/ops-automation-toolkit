@@ -54,6 +54,22 @@ A trip belongs to the day it started, even if it ended after midnight.
 `--date` and `--since` cannot be used together, and both also work on
 `notify`.
 
+## Exports stamped in another timezone
+
+If the export's timestamps are in UTC (or any zone other than the ops
+team's), pass `--tz` with the zone the report should be dated in:
+
+```bash
+ops-auto report /data/exports/trips.csv --tz Asia/Riyadh --date 2026-12-01
+```
+
+Naive timestamps are read as wall-clock time in that zone and
+offset-aware ones are converted into it, so a late-evening UTC trip can
+land on the next local day. Without `--tz`, timestamps are taken as-is
+— the old behaviour — so check which stamp an export uses before
+adding `--tz` to the cron command, and keep the same `--tz` on every
+run for that export, or day boundaries will shift between reports.
+
 ## Comparing with the previous period
 
 Keep last week's (or yesterday's) export instead of overwriting it, then:
