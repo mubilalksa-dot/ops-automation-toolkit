@@ -103,6 +103,54 @@ class DateOptionTests(unittest.TestCase):
         self.assertIn("Trips: 1 (1 completed", out.getvalue())
 
 
+class TzOptionTests(unittest.TestCase):
+    def test_tz_defaults_to_none_on_report_and_notify(self):
+        for argv in (
+            ["report", "trips.csv"],
+            ["notify", "trips.csv", "--webhook", "https://example.invalid"],
+        ):
+            self.assertIsNone(build_parser().parse_args(argv).tz)
+
+    def test_tz_parses_to_zoneinfo(self):
+        args = build_parser().parse_args(
+            ["report", "trips.csv", "--tz", "Asia/Riyadh"]
+        )
+        self.assertEqual(args.tz.key, "Asia/Riyadh")
+
+    def test_unknown_timezone_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            build_parser().parse_args(
+                ["report", "trips.csv", "--tz", "Not/AZone"]
+            )
+
+    def test_report_tz_and_date_end_to_end(self):
+        # 22:30 UTC on 30 Nov is 1 Dec in Riyadh, so --tz Asia/Riyadh
+        # together with --date 2026-12-01 keeps the trip; without --tz
+        # the same trip belongs to 30 Nov and is filtered out.
+        handle = tempfile.NamedTemporaryFile(
+            "w", suffix=".csv", delete=False, encoding="utf-8"
+        )
+        handle.write(
+            "trip_id,driver,vehicle,started_at,ended_at,distance_km,"
+            "fuel_litres,status\n"
+            "T-1,Ahmed,TRK-101,2026-11-30T22:30:00Z,2026-12-01T02:00:00Z,320,74,completed\n"
+        )
+        handle.close()
+        path = str(Path(handle.name))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["report", path, "--date", "2026-12-01"])
+        self.assertEqual(code, 0)
+        self.assertIn("Trips: 0 (0 completed", out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(
+                ["report", path, "--date", "2026-12-01", "--tz", "Asia/Riyadh"]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("Trips: 1 (1 completed", out.getvalue())
+
+
 class CompareOptionTests(unittest.TestCase):
     def _write_csv(self, rows):
         handle = tempfile.NamedTemporaryFile(

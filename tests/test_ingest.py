@@ -1,9 +1,15 @@
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from ops_automation.ingest import filter_trips, load_maintenance, load_trips
+from ops_automation.ingest import (
+    filter_trips,
+    load_maintenance,
+    load_trips,
+    resolve_timezone,
+)
 
 HEADER = "trip_id,driver,vehicle,started_at,ended_at,distance_km,fuel_litres,status\n"
 
@@ -96,6 +102,63 @@ class FilterTripsTests(unittest.TestCase):
                 on_date=date(2026, 12, 1),
                 since=date(2026, 12, 1),
             )
+
+
+class TimezoneTests(unittest.TestCase):
+    def test_no_tz_keeps_timestamps_as_is(self):
+        path = write_csv(
+            HEADER
+            + "T-1,Ahmed,TRK-101,2026-12-01 06:30,2026-12-01 11:00,320,74,completed\n"
+            + "T-2,Sara,TRK-102,2026-12-01T06:30:00+00:00,2026-12-01T11:00:00+00:00,320,74,completed\n"
+        )
+        trips, errors = load_trips(path)
+        self.assertEqual(errors, [])
+        self.assertIsNone(trips[0].started_at.tzinfo)
+        self.assertEqual(trips[0].started_at.hour, 6)
+        self.assertEqual(trips[1].started_at.utcoffset(), timedelta(0))
+
+    def test_naive_timestamps_are_read_as_wall_clock_in_tz(self):
+        path = write_csv(
+            HEADER
+            + "T-1,Ahmed,TRK-101,2026-12-01 06:30,2026-12-01 11:00,320,74,completed\n"
+        )
+        trips, _ = load_trips(path, tz=ZoneInfo("Asia/Riyadh"))
+        start = trips[0].started_at
+        self.assertEqual((start.hour, start.minute), (6, 30))
+        self.assertEqual(start.utcoffset(), timedelta(hours=3))
+        self.assertAlmostEqual(trips[0].duration_hours, 4.5)
+
+    def test_aware_timestamps_are_converted_to_tz(self):
+        path = write_csv(
+            HEADER
+            + "T-1,Ahmed,TRK-101,2026-12-01T01:30:00+00:00,2026-12-01T06:00:00+00:00,320,74,completed\n"
+        )
+        trips, _ = load_trips(path, tz=ZoneInfo("Asia/Riyadh"))
+        start = trips[0].started_at
+        # 01:30 UTC is 04:30 in Riyadh (UTC+3), the same calendar day...
+        self.assertEqual((start.date(), start.hour, start.minute), (date(2026, 12, 1), 4, 30))
+        self.assertAlmostEqual(trips[0].duration_hours, 4.5)
+        # ...but 20:30 the previous evening in New York (UTC-5).
+        trips, _ = load_trips(path, tz=ZoneInfo("America/New_York"))
+        start = trips[0].started_at
+        self.assertEqual((start.date(), start.hour, start.minute), (date(2026, 11, 30), 20, 30))
+
+    def test_tz_changes_which_calendar_day_a_trip_belongs_to(self):
+        # 22:30 UTC on 30 Nov is 01:30 on 1 Dec in Riyadh.
+        path = write_csv(
+            HEADER
+            + "T-1,Ahmed,TRK-101,2026-11-30T22:30:00Z,2026-12-01T02:00:00Z,100,24,completed\n"
+        )
+        trips, _ = load_trips(path)
+        self.assertEqual(filter_trips(trips, on_date=date(2026, 12, 1)), [])
+        trips, _ = load_trips(path, tz=ZoneInfo("Asia/Riyadh"))
+        kept = filter_trips(trips, on_date=date(2026, 12, 1))
+        self.assertEqual([t.trip_id for t in kept], ["T-1"])
+
+    def test_resolve_timezone_rejects_unknown_names(self):
+        self.assertEqual(resolve_timezone("UTC").key, "UTC")
+        with self.assertRaises(ValueError):
+            resolve_timezone("Not/AZone")
 
 
 class MaintenanceTests(unittest.TestCase):
