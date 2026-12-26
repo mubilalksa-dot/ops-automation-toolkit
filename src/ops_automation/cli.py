@@ -66,6 +66,16 @@ def _add_tz_arg(parser) -> None:
     )
 
 
+def _add_strict_arg(parser) -> None:
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit 1 if any input row was skipped as bad, instead of "
+        "reporting the good rows and exiting 0 (for cron/n8n jobs that "
+        "must alert on a dirty export)",
+    )
+
+
 def _add_date_args(parser) -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
@@ -152,6 +162,12 @@ def cmd_report(args) -> int:
         print(f"wrote {args.out}")
     else:
         print(text, end="" if text.endswith("\n") else "\n")
+    if errors and getattr(args, "strict", False):
+        print(
+            f"strict mode: {len(errors)} row problem(s) found, exiting 1",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
@@ -164,7 +180,19 @@ def cmd_validate(args) -> int:
 
 
 def cmd_notify(args) -> int:
-    summary, _errors = _load(args)
+    summary, errors = _load(args)
+    if errors and getattr(args, "strict", False) and not args.dry_run:
+        # Strict mode: do not post a summary built from a dirty export;
+        # a misleading "all fine" alert is worse than no alert. The
+        # caller (cron/n8n) sees exit 1 and can raise the failure itself.
+        print(
+            f"strict mode: {len(errors)} row problem(s) found, "
+            "webhook not called, exiting 1",
+            file=sys.stderr,
+        )
+        for error in errors:
+            print(f"  {error}", file=sys.stderr)
+        return 1
     payload = alert_payload(summary)
     token = os.environ.get("OPS_WEBHOOK_TOKEN")
     try:
@@ -177,6 +205,12 @@ def cmd_notify(args) -> int:
         print(result.body)
     else:
         print(f"webhook answered {result.status} after {result.attempts} attempt(s)")
+    if errors and getattr(args, "strict", False):
+        print(
+            f"strict mode: {len(errors)} row problem(s) found, exiting 1",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
@@ -184,6 +218,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ops-auto",
         description="Fleet/ERP operations reporting from plain CSV exports.",
+        epilog="exit codes (all commands): 0 = success; 1 = --strict found "
+        "bad input rows, or the webhook call failed; 2 = the command "
+        "could not run at all (bad arguments, unreadable or malformed "
+        "input file). Without --strict, skipped rows are listed in the "
+        "report and the exit code stays 0.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -201,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_date_args(report)
     _add_threshold_args(report)
     _add_tz_arg(report)
+    _add_strict_arg(report)
     report.set_defaults(func=cmd_report)
 
     validate = sub.add_parser("validate", help="check an export before reporting")
@@ -221,6 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_date_args(notify)
     _add_threshold_args(notify)
     _add_tz_arg(notify)
+    _add_strict_arg(notify)
     notify.set_defaults(func=cmd_notify)
 
     return parser
