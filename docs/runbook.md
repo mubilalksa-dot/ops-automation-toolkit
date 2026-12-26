@@ -98,6 +98,35 @@ historical values as defaults:
 Change them in the cron command, not in the code, so the setting is
 visible where the job runs.
 
+## Alerting on failure
+
+The morning job should fail loudly, not silently post a partial summary.
+All commands share one exit-code contract:
+
+- `0` — success (without `--strict`, skipped rows do not change this)
+- `1` — `--strict` found bad input rows (on `notify` the webhook is not
+  called), or the webhook call failed
+- `2` — the command could not run: bad arguments, unreadable or
+  malformed input file
+
+Run the cron job with `--strict` and let the scheduler alert on a
+non-zero exit:
+
+```cron
+30 5 * * 0-4  cd /opt/ops-automation-toolkit && .venv/bin/ops-auto notify \
+  /data/exports/trips.csv --maintenance /data/exports/maintenance.csv \
+  --webhook "$OPS_WEBHOOK_URL" --strict >> /var/log/ops-auto.log 2>&1 || \
+  mail -s "ops-auto FAILED on $(hostname)" ops-oncall@example.invalid < /var/log/ops-auto.log
+```
+
+In n8n, put an IF node (or the workflow's error trigger) on the Execute
+Command node's exit code: `0` continues as normal, `1` means "export had
+bad rows or the webhook failed — check the skipped-rows list and the
+export itself", `2` means "the job never ran properly — check the file
+path, the export's header row and the command's arguments first". Do not
+auto-retry on `1`: re-running will not fix bad rows. A retry only helps
+for a transient webhook 5xx, which the client already retries itself.
+
 ## Changing the schedule
 
 The cron entry lives on the VM, not in this repo. Keep the Sunday–Thursday
