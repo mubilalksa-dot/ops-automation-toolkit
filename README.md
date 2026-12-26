@@ -57,6 +57,12 @@ ops-auto report trips.csv --format json
 # Check an export first; --strict exits non-zero if any row is bad
 ops-auto validate trips.csv --strict
 
+# Same --strict on report/notify: exit 1 if any row was skipped, so a
+# cron or n8n job can alert on a dirty export instead of trusting it
+# (notify --strict does not call the webhook at all on bad rows)
+ops-auto report trips.csv --strict
+ops-auto notify trips.csv --webhook https://your-n8n.example/webhook/ops-daily --strict
+
 # Flag trips over 8 hours instead of 12, and warn about service
 # 1,000 km ahead instead of 500 km (both work on notify too)
 ops-auto report trips.csv --maintenance maintenance.csv \
@@ -151,6 +157,23 @@ current period's `--date`/`--since` filter does not apply to it), and
 nothing is stored between runs. A percentage is omitted when the previous
 value is 0. In JSON output the same numbers appear under `trend`, and
 `notify` includes them in the webhook payload.
+
+## Exit codes
+
+Every command uses the same exit codes, so cron and n8n can react
+without parsing the output:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success. Without `--strict`, skipped rows are listed in the report and do not change this. |
+| `1` | `--strict` found bad input rows (on `notify`, the webhook is not called), or the webhook call itself failed. |
+| `2` | The command could not run at all: bad arguments, or an unreadable / malformed input file. |
+
+`--strict` is available on `validate`, `report` and `notify`. It never
+changes the report itself — only the exit code (and, for `notify`,
+whether the webhook is called) — so adding it to an existing cron job
+is safe: clean mornings behave exactly as before, dirty ones now fail
+loudly instead of posting a summary built from partial data.
 
 ## How I run it
 
