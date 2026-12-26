@@ -188,5 +188,72 @@ class CompareOptionTests(unittest.TestCase):
         self.assertIn("Distance (completed): 600.0 km vs 300.0 km", text)
 
 
+class StrictExitCodeTests(unittest.TestCase):
+    """Exit codes: 0 ok, 1 strict row problems / webhook failure,
+    2 the command could not run (bad args, unreadable input)."""
+
+    def _write_csv(self, rows):
+        handle = tempfile.NamedTemporaryFile(
+            "w", suffix=".csv", delete=False, encoding="utf-8"
+        )
+        handle.write(
+            "trip_id,driver,vehicle,started_at,ended_at,distance_km,"
+            "fuel_litres,status\n" + rows
+        )
+        handle.close()
+        return str(Path(handle.name))
+
+    GOOD = "T-1,Ahmed,TRK-101,2026-12-01 06:30,2026-12-01 11:00,320,74,completed\n"
+    # A second row reusing T-1 is skipped as a duplicate -> one row error.
+    DIRTY = GOOD + "T-1,Sara,TRK-102,2026-12-01 07:00,2026-12-01 12:00,100,20,completed\n"
+
+    def test_strict_defaults_off_on_report_notify_validate(self):
+        for argv in (
+            ["report", "trips.csv"],
+            ["notify", "trips.csv", "--webhook", "https://example.invalid"],
+            ["validate", "trips.csv"],
+        ):
+            self.assertFalse(build_parser().parse_args(argv).strict)
+
+    def test_report_dirty_export_exits_0_without_strict(self):
+        path = self._write_csv(self.DIRTY)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["report", path]), 0)
+
+    def test_report_dirty_export_exits_1_with_strict_but_still_reports(self):
+        path = self._write_csv(self.DIRTY)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["report", path, "--strict"])
+        self.assertEqual(code, 1)
+        self.assertIn("Trips: 1 (1 completed", out.getvalue())
+
+    def test_report_clean_export_exits_0_with_strict(self):
+        path = self._write_csv(self.GOOD)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["report", path, "--strict"]), 0)
+
+    def test_notify_dry_run_dirty_export_strict_vs_default(self):
+        path = self._write_csv(self.DIRTY)
+        argv = ["notify", path, "--webhook", "https://example.invalid", "--dry-run"]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(argv), 0)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(argv + ["--strict"]), 1)
+
+    def test_validate_strict_semantics_unchanged(self):
+        path = self._write_csv(self.DIRTY)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["validate", path]), 0)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["validate", path, "--strict"]), 1)
+
+    def test_missing_input_file_exits_2(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["report", "/nonexistent/trips.csv"]), 2)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["validate", "/nonexistent/trips.csv"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
