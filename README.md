@@ -23,6 +23,16 @@ No third-party dependencies. Python 3.11+ standard library only, because
 this usually runs on a small VM or a spare office machine where I do not
 want to fight with package installs.
 
+## What changed in 0.3.0
+
+The current release is 0.3.0 (2026-12-27). Since 0.2.0 the report gained
+per-vehicle fuel-outlier flags, configurable `--long-trip-hours` and
+`--maintenance-due-soon-km` thresholds, `--date`/`--since` filtering,
+a `--compare` week-over-week trend, `--tz` timezone handling, and
+`--strict` with one documented exit-code contract across all commands.
+Defaults are unchanged, so existing cron jobs behave as before. The full
+list, with dates, is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Quick start
 
 ```bash
@@ -206,7 +216,7 @@ python -m unittest discover -s tests -v
 
 Tests cover the CSV edge cases I have actually hit (duplicates after a
 re-export, blank ids, comma-formatted numbers, mixed date formats),
-timezone conversion for `--tz`, plus the summary maths. CI runs them on
+timezone conversion for `--tz`, plus the summary maths. One test also checks that the version in `pyproject.toml`, `ops_automation.__version__` and the newest CHANGELOG entry all agree, so a release bump cannot land in only one place. CI runs them on
 Python 3.11 and 3.12.
 
 ## Limitations / things I want to add
