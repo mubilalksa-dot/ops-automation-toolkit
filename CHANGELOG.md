@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+uses [Semantic Versioning](https://semver.org/): the version in
+`pyproject.toml` and `ops_automation.__version__` always match, and a test
+checks that they cannot drift apart.
+
+## [0.3.0] - 2026-12-27
+
+A week of daily improvements to the daily operations summary, released
+together. Defaults are unchanged throughout, so existing cron jobs behave
+exactly as before unless a new option is added.
+
+### Added
+
+- Per-vehicle fuel-use flags: vehicles more than 25% above the fleet
+  median L/100 km are listed under "Fuel outliers" in the Markdown and
+  JSON reports and in the webhook payload, provided they covered at
+  least 100 km of completed trips and at least two vehicles are
+  eligible (2026-12-20).
+- Configurable thresholds on `report` and `notify`:
+  `--long-trip-hours` (default 12) and `--maintenance-due-soon-km`
+  (default 500), with validation and a runbook tuning section
+  (2026-12-21).
+- Date filtering on `report` and `notify`: `--date YYYY-MM-DD` keeps
+  trips that started on that day and `--since YYYY-MM-DD` keeps that
+  day and later; the two options are mutually exclusive (2026-12-23).
+- Week-over-week trend: `--compare PREVIOUS.csv` on `report` and
+  `notify` adds a "Compared with previous period" section (trips,
+  completed trips, distance, fuel and fuel use, each as a delta with a
+  percentage change, omitted when the previous value is 0), the same
+  numbers under `trend` in JSON and in the webhook payload, plus the
+  fictional sample export `examples/trips-previous.csv` (2026-12-24).
+- Timezone handling: `--tz TIMEZONE` (an IANA name) on `report` and
+  `notify` reads naive timestamps as wall-clock time in that zone and
+  converts offset-aware timestamps into it, so `--date`/`--since` use
+  that zone's calendar day; the same zone applies to the `--compare`
+  export, and unknown zone names are rejected before the report runs
+  (2026-12-25).
+- `--strict` on `report` and `notify` (it already existed on
+  `validate`): exit code 1 when any input row was skipped, and
+  `notify --strict` does not call the webhook on bad rows (2026-12-26).
+- This changelog, seeded from the changes above.
+
+### Changed
+
+- Exit codes are now documented and consistent across all commands:
+  0 for success, 1 for `--strict` row problems or a failed webhook
+  call, and 2 for bad arguments or an unreadable/malformed input file.
+  They are stated in `--help`, the README and the runbook, which also
+  gained an "Alerting on failure" section (2026-12-26).
+
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- Initial public release: `report` (Markdown or JSON daily operations
+  summary from trips and maintenance CSV exports, with rows that need
+  a human look and skipped rows listed instead of crashing the run),
+  `validate` (with `--strict`), and `notify` (webhook posting with a
+  `--dry-run` preview and an optional `OPS_WEBHOOK_TOKEN` bearer
+  token), plus fictional sample data in `examples/`, a Dockerfile,
+  and CI on Python 3.11 and 3.12.
