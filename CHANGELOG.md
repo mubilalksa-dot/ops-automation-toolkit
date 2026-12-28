@@ -6,6 +6,16 @@ uses [Semantic Versioning](https://semver.org/): the version in
 `pyproject.toml` and `ops_automation.__version__` always match, and a test
 checks that they cannot drift apart.
 
+## [Unreleased]
+
+### Added
+
+- Driver-level summary: a "By driver" section in the Markdown report,
+  `drivers` in the JSON output and in the webhook payload, with trips by
+  status, completed distance and fuel, and fuel use per driver, sorted
+  by completed distance. Blank drivers are grouped as
+  "(no driver recorded)" (2026-12-28).
+
 ## [0.3.0] - 2026-12-27
 
 A week of daily improvements to the daily operations summary, released
