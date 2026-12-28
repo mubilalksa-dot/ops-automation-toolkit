@@ -27,6 +27,7 @@ def alert_payload(summary: Summary, source: str = "ops-automation-toolkit") -> d
         "severity": severity,
         "headline": headline,
         "flags": summary.flags,
+        "drivers": summary.drivers,
         "fuel_outliers": summary.fuel_outliers,
         "maintenance": summary.maintenance,
         "summary": summary.to_dict(),
