@@ -6,11 +6,11 @@ from ops_automation.ingest import MaintenanceRecord, Trip
 from ops_automation.report import build_summary, build_trend, render_markdown
 
 
-def trip(trip_id, status="completed", hours=5, distance=300, fuel=70, vehicle="TRK-101"):
+def trip(trip_id, status="completed", hours=5, distance=300, fuel=70, vehicle="TRK-101", driver="Ahmed"):
     start = datetime(2026, 12, 1, 6, 30)
     return Trip(
         trip_id=trip_id,
-        driver="Ahmed",
+        driver=driver,
         vehicle=vehicle,
         started_at=start,
         ended_at=start + timedelta(hours=hours) if hours is not None else None,
@@ -150,6 +150,64 @@ class SummaryTests(unittest.TestCase):
         self.assertIsNone(summary.trend)
         self.assertNotIn("Compared with previous period", render_markdown(summary))
         self.assertNotIn("trend", alert_payload(summary))
+
+    def test_driver_summary_aggregates_completed_distance_and_fuel(self):
+        summary = build_summary(
+            [
+                trip("T-1", driver="Ahmed", distance=300, fuel=60),
+                trip("T-2", driver="Ahmed", distance=100, fuel=20),
+                trip("T-3", driver="Sara", distance=200, fuel=50),
+                # Open/cancelled trips count for the driver but add no
+                # distance or fuel, matching the headline numbers.
+                trip("T-4", driver="Sara", status="open", distance=0, fuel=0),
+                trip("T-5", driver="Sara", status="cancelled", distance=0, fuel=0),
+            ]
+        )
+        self.assertEqual([d["driver"] for d in summary.drivers], ["Ahmed", "Sara"])
+        ahmed, sara = summary.drivers
+        self.assertEqual(
+            (ahmed["trips"], ahmed["trips_completed"], ahmed["distance_km"], ahmed["fuel_litres"]),
+            (2, 2, 400.0, 80.0),
+        )
+        self.assertAlmostEqual(ahmed["fuel_per_100km"], 20.0)
+        self.assertEqual(
+            (sara["trips"], sara["trips_completed"], sara["trips_open"], sara["trips_cancelled"]),
+            (3, 1, 1, 1),
+        )
+        self.assertAlmostEqual(sara["fuel_per_100km"], 25.0)
+
+    def test_driver_summary_sorts_by_distance_then_name(self):
+        summary = build_summary(
+            [
+                trip("T-1", driver="Zara", distance=100, fuel=20),
+                trip("T-2", driver="Bilal", distance=100, fuel=20),
+                trip("T-3", driver="Omar", distance=500, fuel=100),
+            ]
+        )
+        self.assertEqual(
+            [d["driver"] for d in summary.drivers], ["Omar", "Bilal", "Zara"]
+        )
+
+    def test_driver_summary_blank_driver_is_labelled(self):
+        summary = build_summary([trip("T-1", driver="  ")])
+        self.assertEqual(summary.drivers[0]["driver"], "(no driver recorded)")
+        self.assertIn("(no driver recorded)", render_markdown(summary))
+
+    def test_driver_summary_no_completed_distance_has_no_fuel_rate(self):
+        summary = build_summary([trip("T-1", status="open", distance=0, fuel=0)])
+        self.assertIsNone(summary.drivers[0]["fuel_per_100km"])
+        self.assertNotIn("L/100 km", render_markdown(summary).split("## By driver")[1])
+
+    def test_driver_summary_in_markdown_json_and_payload(self):
+        summary = build_summary([trip("T-1", driver="Ahmed")])
+        self.assertIn("## By driver", render_markdown(summary))
+        self.assertEqual(summary.to_dict()["drivers"], summary.drivers)
+        self.assertEqual(alert_payload(summary)["drivers"], summary.drivers)
+
+    def test_driver_summary_empty_without_trips(self):
+        summary = build_summary([])
+        self.assertEqual(summary.drivers, [])
+        self.assertNotIn("By driver", render_markdown(summary))
 
     def test_markdown_and_alert_payload(self):
         summary = build_summary([trip("T-1")])
