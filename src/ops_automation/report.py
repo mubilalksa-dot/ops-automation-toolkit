@@ -17,6 +17,9 @@ FUEL_MIN_DISTANCE_KM = 100.0
 FUEL_FLAG_RATIO = 1.25
 
 
+UNKNOWN_DRIVER = "(no driver recorded)"
+
+
 @dataclass
 class Summary:
     trips_total: int = 0
@@ -27,6 +30,7 @@ class Summary:
     fuel_litres: float = 0.0
     fuel_per_100km: float | None = None
     busiest_vehicles: list[dict] = field(default_factory=list)
+    drivers: list[dict] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
     fuel_outliers: list[dict] = field(default_factory=list)
     maintenance: list[dict] = field(default_factory=list)
@@ -89,13 +93,31 @@ def build_summary(
     summary = Summary(trips_total=len(trips))
     by_vehicle: Counter[str] = Counter()
     fuel_by_vehicle: dict[str, tuple[float, float]] = {}
+    by_driver: dict[str, dict] = {}
 
     for trip in trips:
         by_vehicle[trip.vehicle] += 1
+        driver_name = trip.driver.strip() or UNKNOWN_DRIVER
+        driver_row = by_driver.setdefault(
+            driver_name,
+            {
+                "driver": driver_name,
+                "trips": 0,
+                "trips_completed": 0,
+                "trips_open": 0,
+                "trips_cancelled": 0,
+                "distance_km": 0.0,
+                "fuel_litres": 0.0,
+            },
+        )
+        driver_row["trips"] += 1
         if trip.status == "completed":
             summary.trips_completed += 1
             summary.distance_km += trip.distance_km
             summary.fuel_litres += trip.fuel_litres
+            driver_row["trips_completed"] += 1
+            driver_row["distance_km"] += trip.distance_km
+            driver_row["fuel_litres"] += trip.fuel_litres
             distance, fuel = fuel_by_vehicle.get(trip.vehicle, (0.0, 0.0))
             fuel_by_vehicle[trip.vehicle] = (
                 distance + trip.distance_km,
@@ -103,8 +125,10 @@ def build_summary(
             )
         elif trip.status == "cancelled":
             summary.trips_cancelled += 1
+            driver_row["trips_cancelled"] += 1
         else:
             summary.trips_open += 1
+            driver_row["trips_open"] += 1
 
         hours = trip.duration_hours
         if trip.status == "completed" and hours is None:
@@ -124,6 +148,23 @@ def build_summary(
         {"vehicle": vehicle, "trips": count}
         for vehicle, count in by_vehicle.most_common(5)
     ]
+    # Per-driver totals: distance and fuel count completed trips only,
+    # like the headline numbers, while the trip counts cover every
+    # status so a driver with many cancellations is still visible.
+    # Sorted by completed distance, then completed trips, then name,
+    # so the order is stable and the heaviest workload comes first.
+    for driver_row in by_driver.values():
+        distance = driver_row["distance_km"]
+        fuel = driver_row["fuel_litres"]
+        driver_row["distance_km"] = round(distance, 1)
+        driver_row["fuel_litres"] = round(fuel, 1)
+        driver_row["fuel_per_100km"] = (
+            round(fuel / distance * 100, 2) if distance > 0 else None
+        )
+    summary.drivers = sorted(
+        by_driver.values(),
+        key=lambda row: (-row["distance_km"], -row["trips_completed"], row["driver"]),
+    )
     summary.fuel_outliers = _fuel_outliers(
         fuel_by_vehicle,
         min_distance_km=fuel_min_distance_km,
@@ -238,6 +279,20 @@ def render_markdown(summary: Summary, errors: list[str] | None = None) -> str:
             f"{'s' if item['trips'] != 1 else ''}"
             for item in summary.busiest_vehicles
         ]
+
+    if summary.drivers:
+        lines += ["", "## By driver", ""]
+        for item in summary.drivers:
+            text = (
+                f"- {item['driver']}: {item['trips']} trip"
+                f"{'s' if item['trips'] != 1 else ''} "
+                f"({item['trips_completed']} completed, {item['trips_open']} open, "
+                f"{item['trips_cancelled']} cancelled), "
+                f"{item['distance_km']:,.1f} km, {item['fuel_litres']:,.1f} L"
+            )
+            if item["fuel_per_100km"] is not None:
+                text += f", {item['fuel_per_100km']} L/100 km"
+            lines.append(text)
 
     if summary.fuel_outliers:
         lines += ["", "## Fuel outliers", ""]
