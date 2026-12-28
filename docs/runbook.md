@@ -84,6 +84,16 @@ distance and fuel deltas with percentages. Nothing is stored — the
 previous file is the whole comparison — so name the files clearly by
 period. A missing percentage means the previous value was 0.
 
+## Reading the "By driver" section
+
+The driver table is sorted by completed distance, heaviest first.
+Distance and fuel count completed trips only, so a driver whose trips
+are mostly open or cancelled can sit low in the table while still
+showing a high trip count — check the status counts in brackets before
+comparing drivers. A "(no driver recorded)" row means the export left
+the driver column blank; fix that in the ERP export, not by hand-editing
+the CSV, or the next run will split the same driver's work again.
+
 ## Tuning the thresholds
 
 Two thresholds are CLI options on `report` and `notify`, with the
