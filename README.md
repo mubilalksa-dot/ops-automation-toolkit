@@ -10,6 +10,16 @@ and fuel, the busiest vehicles, vehicles due or overdue for service, and a
 list of rows that need a human look — long trips, completed trips with no
 end time, distance with no fuel entry, that sort of thing.
 
+The report also breaks the same day down by driver: trips by status,
+completed distance and fuel, and each driver's fuel use, sorted by
+completed distance so the heaviest workload comes first. A row with a
+blank driver is grouped as "(no driver recorded)" instead of vanishing.
+Distance and fuel count completed trips only, like the headline numbers,
+while the trip counts cover every status — so a driver with many open or
+cancelled trips is still visible. The same table is in the JSON output
+(under `drivers`) and in the webhook payload, so n8n can route a
+per-driver summary without re-reading the CSV.
+
 Per vehicle, the report also compares fuel use against the fleet median:
 a vehicle more than 25% above the median is listed under "Fuel outliers",
 provided it covered at least 100 km of completed trips — so one short trip
@@ -216,8 +226,11 @@ python -m unittest discover -s tests -v
 
 Tests cover the CSV edge cases I have actually hit (duplicates after a
 re-export, blank ids, comma-formatted numbers, mixed date formats),
-timezone conversion for `--tz`, plus the summary maths. One test also checks that the version in `pyproject.toml`, `ops_automation.__version__` and the newest CHANGELOG entry all agree, so a release bump cannot land in only one place. CI runs them on
-Python 3.11 and 3.12.
+timezone conversion for `--tz`, the per-driver aggregation and sorting,
+plus the summary maths. One test also
+checks that the version in `pyproject.toml`, `ops_automation.__version__`
+and the newest CHANGELOG entry all agree, so a release bump cannot land
+in only one place. CI runs them on Python 3.11 and 3.12.
 
 ## Limitations / things I want to add
 
