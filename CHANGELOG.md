@@ -15,6 +15,12 @@ checks that they cannot drift apart.
   status, completed distance and fuel, and fuel use per driver, sorted
   by completed distance. Blank drivers are grouped as
   "(no driver recorded)" (2026-12-28).
+- Maintenance forecast: each vehicle on the maintenance watch gains
+  `avg_daily_km` (completed km per day it ran in the trips export) and
+  `estimated_days_until_due` (remaining km at that pace, 0 when
+  overdue) in the Markdown report, the JSON output and the webhook
+  payload. Both are null when the vehicle has no completed trips in
+  the export, so no pace is invented (2026-12-29).
 
 ## [0.3.0] - 2026-12-27
 
