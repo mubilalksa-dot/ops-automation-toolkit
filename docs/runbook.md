@@ -94,6 +94,18 @@ comparing drivers. A "(no driver recorded)" row means the export left
 the driver column blank; fix that in the ERP export, not by hand-editing
 the CSV, or the next run will split the same driver's work again.
 
+## Reading the maintenance forecast
+
+Each vehicle on the maintenance watch may carry a line like
+"~0.8 days until due at recent pace 428.0 km/day". The pace is the
+vehicle's completed distance in the trips export divided by the days
+it actually ran in that export, so a one-day export gives that day's
+pace — treat the estimate as a rough booking signal, not a promise,
+and prefer a multi-day export when you need a steadier average. No
+forecast line means the vehicle had no completed trips in the export;
+check the export covers that vehicle before assuming it is idle. An
+overdue vehicle reads "due now" with its pace, for context.
+
 ## Tuning the thresholds
 
 Two thresholds are CLI options on `report` and `notify`, with the
