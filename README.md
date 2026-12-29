@@ -20,6 +20,16 @@ cancelled trips is still visible. The same table is in the JSON output
 (under `drivers`) and in the webhook payload, so n8n can route a
 per-driver summary without re-reading the CSV.
 
+Vehicles on the maintenance watch also get a forecast: at the pace the
+vehicle actually ran at in the trips export — completed km per day it
+ran — the report estimates how many days are left before its remaining
+km run out (`avg_daily_km` and `estimated_days_until_due` in JSON and
+the webhook payload; an overdue vehicle is 0, due now). That turns
+"350 km remaining" into "about a day left at the current pace", which
+is what decides whether the workshop booking is urgent. A vehicle with
+no completed trips in the export gets no forecast rather than an
+invented number.
+
 Per vehicle, the report also compares fuel use against the fleet median:
 a vehicle more than 25% above the median is listed under "Fuel outliers",
 provided it covered at least 100 km of completed trips — so one short trip
@@ -132,7 +142,13 @@ Trips CSV — required columns:
 Maintenance CSV: `vehicle,current_km,last_service_km,interval_km`.
 Vehicles within 500 km of their service interval are listed as due soon,
 past it as overdue. That window is configurable with
-`--maintenance-due-soon-km`.
+`--maintenance-due-soon-km`. Each listed vehicle also carries a forecast
+when the trips export gives it a pace: `avg_daily_km` is its completed
+distance divided by the distinct days it ran in that export, and
+`estimated_days_until_due` is the remaining km divided by that pace
+(0 for overdue). Both are `null` when the vehicle has no completed
+trips in the export. The pace is only as recent as the export supplied
+— pass a multi-day export for a steadier average.
 
 Two thresholds that used to be fixed in the code are now options on
 `report` and `notify`, with the old values as defaults, so existing cron
@@ -227,7 +243,8 @@ python -m unittest discover -s tests -v
 Tests cover the CSV edge cases I have actually hit (duplicates after a
 re-export, blank ids, comma-formatted numbers, mixed date formats),
 timezone conversion for `--tz`, the per-driver aggregation and sorting,
-plus the summary maths. One test also
+the maintenance forecast's pace maths (including the no-pace and
+overdue cases), plus the summary maths. One test also
 checks that the version in `pyproject.toml`, `ops_automation.__version__`
 and the newest CHANGELOG entry all agree, so a release bump cannot land
 in only one place. CI runs them on Python 3.11 and 3.12.
