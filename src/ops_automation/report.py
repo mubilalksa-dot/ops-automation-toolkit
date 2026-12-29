@@ -94,6 +94,10 @@ def build_summary(
     by_vehicle: Counter[str] = Counter()
     fuel_by_vehicle: dict[str, tuple[float, float]] = {}
     by_driver: dict[str, dict] = {}
+    # Per-vehicle pace for the maintenance forecast: completed distance
+    # and the distinct calendar days that vehicle actually ran on, so
+    # the average is km per active day in the export supplied.
+    pace_by_vehicle: dict[str, dict] = {}
 
     for trip in trips:
         by_vehicle[trip.vehicle] += 1
@@ -123,6 +127,11 @@ def build_summary(
                 distance + trip.distance_km,
                 fuel + trip.fuel_litres,
             )
+            pace = pace_by_vehicle.setdefault(
+                trip.vehicle, {"distance_km": 0.0, "days": set()}
+            )
+            pace["distance_km"] += trip.distance_km
+            pace["days"].add(trip.started_at.date())
         elif trip.status == "cancelled":
             summary.trips_cancelled += 1
             driver_row["trips_cancelled"] += 1
@@ -174,12 +183,28 @@ def build_summary(
     for record in maintenance or []:
         if record.state == "ok":
             continue
+        # Maintenance forecast: at the vehicle's recent pace (completed
+        # km per active day in this export), how many days until the
+        # remaining km run out? No completed trips for the vehicle, or
+        # zero distance, means no honest pace — the forecast stays None
+        # instead of inventing a number. An overdue vehicle is due now.
+        pace = pace_by_vehicle.get(record.vehicle)
+        avg_daily_km = None
+        estimated_days = None
+        if pace and pace["days"] and pace["distance_km"] > 0:
+            avg_daily_km = round(pace["distance_km"] / len(pace["days"]), 1)
+            if record.km_remaining <= 0:
+                estimated_days = 0.0
+            else:
+                estimated_days = round(record.km_remaining / avg_daily_km, 1)
         summary.maintenance.append(
             {
                 "vehicle": record.vehicle,
                 "state": record.state,
                 "km_since_service": round(record.km_since_service),
                 "km_remaining": round(record.km_remaining),
+                "avg_daily_km": avg_daily_km,
+                "estimated_days_until_due": estimated_days,
             }
         )
     summary.maintenance.sort(key=lambda item: item["km_remaining"])
@@ -307,11 +332,25 @@ def render_markdown(summary: Summary, errors: list[str] | None = None) -> str:
     if summary.maintenance:
         lines += ["", "## Maintenance watch", ""]
         for item in summary.maintenance:
-            lines.append(
+            text = (
                 f"- {item['vehicle']}: {item['state']}, "
                 f"{item['km_since_service']:,} km since service "
                 f"({item['km_remaining']:,} km remaining)"
             )
+            # Older summaries (or hand-built ones) may not carry the
+            # forecast fields at all, so read them defensively.
+            avg_daily = item.get("avg_daily_km")
+            estimated = item.get("estimated_days_until_due")
+            if avg_daily is not None and estimated is not None:
+                if estimated == 0:
+                    text += f"; due now at recent pace {avg_daily:,.1f} km/day"
+                else:
+                    text += (
+                        f"; ~{estimated:g} day"
+                        f"{'s' if estimated != 1 else ''} until due at "
+                        f"recent pace {avg_daily:,.1f} km/day"
+                    )
+            lines.append(text)
 
     if summary.flags:
         lines += ["", "## Needs a look", ""]
