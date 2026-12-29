@@ -75,6 +75,63 @@ class SummaryTests(unittest.TestCase):
             [m["vehicle"] for m in summary.maintenance], ["TRK-3", "TRK-2"]
         )
 
+    def test_maintenance_forecast_uses_recent_daily_pace(self):
+        # TRK-101 ran 300 km on one day in the export, so its pace is
+        # 300 km/day; with 300 km remaining it is ~1 day from due.
+        record = MaintenanceRecord("TRK-101", 109700, 100000, 10000)
+        summary = build_summary([trip("T-1", distance=300)], [record])
+        entry = summary.maintenance[0]
+        self.assertEqual(entry["avg_daily_km"], 300.0)
+        self.assertEqual(entry["estimated_days_until_due"], 1.0)
+        self.assertIn("~1 day until due at recent pace 300.0 km/day",
+                      render_markdown(summary))
+
+    def test_maintenance_forecast_averages_over_active_days(self):
+        # 600 km spread over two distinct days is a 300 km/day pace,
+        # not 600 km/day from adding the trips together.
+        def dated(trip_id, day, distance):
+            start = datetime(2026, 12, day, 6, 30)
+            return Trip(trip_id, "Ahmed", "TRK-101", start,
+                        start + timedelta(hours=5), distance, 60, "completed")
+
+        record = MaintenanceRecord("TRK-101", 109000, 100000, 10000, due_soon_km=1500)
+        summary = build_summary(
+            [dated("T-1", 1, 400), dated("T-2", 2, 200)], [record]
+        )
+        entry = summary.maintenance[0]
+        self.assertEqual(entry["avg_daily_km"], 300.0)
+        self.assertEqual(entry["estimated_days_until_due"], 3.3)
+
+    def test_maintenance_forecast_overdue_is_due_now(self):
+        record = MaintenanceRecord("TRK-101", 112000, 100000, 10000)
+        summary = build_summary([trip("T-1", distance=300)], [record])
+        entry = summary.maintenance[0]
+        self.assertEqual(entry["state"], "overdue")
+        self.assertEqual(entry["estimated_days_until_due"], 0.0)
+        self.assertIn("due now at recent pace", render_markdown(summary))
+
+    def test_maintenance_forecast_is_none_without_a_pace(self):
+        # No trips at all for this vehicle: no pace, no invented days.
+        record = MaintenanceRecord("TRK-999", 109700, 100000, 10000)
+        summary = build_summary([trip("T-1", distance=300)], [record])
+        entry = summary.maintenance[0]
+        self.assertIsNone(entry["avg_daily_km"])
+        self.assertIsNone(entry["estimated_days_until_due"])
+        self.assertNotIn("recent pace", render_markdown(summary))
+        # The forecast travels in JSON and the webhook payload too.
+        self.assertEqual(
+            summary.to_dict()["maintenance"][0]["estimated_days_until_due"], None
+        )
+        self.assertEqual(alert_payload(summary)["maintenance"], summary.maintenance)
+
+    def test_maintenance_forecast_ignores_open_and_cancelled_distance(self):
+        # Only completed trips set the pace, like the headline numbers.
+        record = MaintenanceRecord("TRK-101", 109700, 100000, 10000)
+        summary = build_summary(
+            [trip("T-1", status="open", distance=900)], [record]
+        )
+        self.assertIsNone(summary.maintenance[0]["avg_daily_km"])
+
     def test_fuel_outlier_flagged_against_fleet_median(self):
         # Median of 20, 20 and 32 L/100 km is 20; 32 is 60% above it.
         summary = build_summary(
