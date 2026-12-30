@@ -17,7 +17,13 @@ from .ingest import (
     load_trips,
     resolve_timezone,
 )
-from .report import LONG_TRIP_HOURS, build_summary, build_trend, render_markdown
+from .report import (
+    LONG_TRIP_HOURS,
+    build_summary,
+    build_trend,
+    render_html,
+    render_markdown,
+)
 
 
 def _positive_float(raw: str) -> float:
@@ -154,6 +160,8 @@ def cmd_report(args) -> int:
     summary, errors = _load(args)
     if args.format == "json":
         text = json.dumps({"summary": summary.to_dict(), "errors": errors}, indent=2)
+    elif args.format == "html":
+        text = render_html(summary, errors)
     else:
         text = render_markdown(summary, errors)
     if args.out:
@@ -229,7 +237,9 @@ def build_parser() -> argparse.ArgumentParser:
     report = sub.add_parser("report", help="build the daily summary")
     report.add_argument("trips", help="trips CSV export")
     report.add_argument("--maintenance", help="maintenance CSV export")
-    report.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    report.add_argument(
+        "--format", choices=["markdown", "json", "html"], default="markdown"
+    )
     report.add_argument("--out", help="write to this file instead of stdout")
     report.add_argument(
         "--compare",
