@@ -84,6 +84,25 @@ distance and fuel deltas with percentages. Nothing is stored — the
 previous file is the whole comparison — so name the files clearly by
 period. A missing percentage means the previous value was 0.
 
+## Emailing the report as HTML
+
+For people who will not read Markdown in a chat window, render the
+same summary as a single HTML file and attach it to the morning email:
+
+```bash
+ops-auto report /data/exports/trips.csv \
+  --maintenance /data/exports/maintenance.csv \
+  --format html --out /tmp/ops-report.html
+```
+
+The file is self-contained (inline CSS, no scripts, nothing fetched
+from the network), so it opens the same offline and in a mail client
+preview. It carries exactly the sections the Markdown report has —
+headline, trend when `--compare` is used, drivers, fuel outliers,
+maintenance watch, flags and skipped rows — and `--strict`, `--date`,
+`--tz` and the thresholds behave as usual. Values from the export are
+escaped, so a stray `<` in a driver name cannot break the page.
+
 ## Reading the "By driver" section
 
 The driver table is sorted by completed distance, heaviest first.
