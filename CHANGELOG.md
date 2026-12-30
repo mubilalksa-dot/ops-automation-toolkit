@@ -10,6 +10,11 @@ checks that they cannot drift apart.
 
 ### Added
 
+- HTML report output: `report --format html` renders the same summary
+  as a standalone HTML document (inline CSS only, no scripts or
+  external assets) for emailing to the ops group, with every section
+  the Markdown report has and all export values escaped so free-text
+  driver/vehicle names cannot inject markup (2026-12-30).
 - Driver-level summary: a "By driver" section in the Markdown report,
   `drivers` in the JSON output and in the webhook payload, with trips by
   status, completed distance and fuel, and fuel use per driver, sorted
