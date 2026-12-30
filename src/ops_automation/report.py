@@ -361,3 +361,151 @@ def render_markdown(summary: Summary, errors: list[str] | None = None) -> str:
         lines += [f"- {error}" for error in errors]
 
     return "\n".join(lines) + "\n"
+
+
+def render_html(summary: Summary, errors: list[str] | None = None) -> str:
+    """Standalone HTML version of the daily summary, for emailing.
+
+    One self-contained document: inline CSS only, no scripts and no
+    external assets, so it can be attached to or pasted into an email
+    and opened offline. Every value from the export is escaped, because
+    driver and vehicle names are free text in the ERP and must never
+    be able to inject markup into a page the ops group opens.
+    """
+    from html import escape
+
+    def esc(value) -> str:
+        return escape(str(value), quote=True)
+
+    def num(value, decimals: int = 1) -> str:
+        return f"{value:,.{decimals}f}"
+
+    parts: list[str] = [
+        "<!DOCTYPE html>",
+        '<html lang="en">',
+        "<head>",
+        '<meta charset="utf-8">',
+        "<title>Daily operations summary</title>",
+        "<style>",
+        "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;"
+        "margin:2rem auto;max-width:52rem;padding:0 1rem;color:#1a1a1a}",
+        "h1{font-size:1.5rem}h2{font-size:1.15rem;margin-top:1.75rem}",
+        "table{border-collapse:collapse;width:100%;margin:.5rem 0}",
+        "th,td{border:1px solid #ccc;padding:.35rem .6rem;text-align:left}",
+        "th{background:#f0f0f0}td.num,th.num{text-align:right}",
+        ".headline{font-size:1.05rem;line-height:1.6}",
+        "</style>",
+        "</head>",
+        "<body>",
+        "<h1>Daily operations summary</h1>",
+        '<p class="headline">'
+        f"Trips: {summary.trips_total} ({summary.trips_completed} completed, "
+        f"{summary.trips_open} open, {summary.trips_cancelled} cancelled)<br>"
+        f"Distance (completed): {num(summary.distance_km)} km<br>"
+        f"Fuel (completed): {num(summary.fuel_litres)} L",
+    ]
+    if summary.fuel_per_100km is not None:
+        parts[-1] += f"<br>Fuel use: {summary.fuel_per_100km} L/100 km"
+    parts[-1] += "</p>"
+
+    if summary.trend:
+        parts += ["<h2>Compared with previous period</h2>", "<ul>"]
+        labels = [
+            ("Trips", "trips_total", "", 0),
+            ("Trips completed", "trips_completed", "", 0),
+            ("Distance (completed)", "distance_km", " km", 1),
+            ("Fuel (completed)", "fuel_litres", " L", 1),
+            ("Fuel use", "fuel_per_100km", " L/100 km", 2),
+        ]
+        for label, key, unit, decimals in labels:
+            metric = summary.trend[key]
+            if metric["current"] is None or metric["previous"] is None:
+                parts.append(f"<li>{esc(label)}: n/a (missing in one period)</li>")
+                continue
+            text = (
+                f"{esc(label)}: {num(metric['current'], decimals)}{unit} vs "
+                f"{num(metric['previous'], decimals)}{unit}"
+            )
+            if metric["delta"] is not None:
+                text += f" ({metric['delta']:+,.{decimals}f}{unit}"
+                if metric["pct_change"] is not None:
+                    text += f", {metric['pct_change']:+.1f}%"
+                text += ")"
+            parts.append(f"<li>{text}</li>")
+        parts.append("</ul>")
+
+    if summary.busiest_vehicles:
+        parts += ["<h2>Busiest vehicles</h2>", "<ul>"]
+        for item in summary.busiest_vehicles:
+            plural = "s" if item["trips"] != 1 else ""
+            parts.append(f"<li>{esc(item['vehicle'])}: {item['trips']} trip{plural}</li>")
+        parts.append("</ul>")
+
+    if summary.drivers:
+        parts += [
+            "<h2>By driver</h2>",
+            "<table>",
+            "<tr><th>Driver</th><th class=\"num\">Trips</th>"
+            "<th class=\"num\">Completed</th><th class=\"num\">Open</th>"
+            "<th class=\"num\">Cancelled</th><th class=\"num\">Distance (km)</th>"
+            "<th class=\"num\">Fuel (L)</th><th class=\"num\">Fuel use (L/100 km)</th></tr>",
+        ]
+        for item in summary.drivers:
+            rate = item["fuel_per_100km"] if item["fuel_per_100km"] is not None else "—"
+            parts.append(
+                f"<tr><td>{esc(item['driver'])}</td>"
+                f"<td class=\"num\">{item['trips']}</td>"
+                f"<td class=\"num\">{item['trips_completed']}</td>"
+                f"<td class=\"num\">{item['trips_open']}</td>"
+                f"<td class=\"num\">{item['trips_cancelled']}</td>"
+                f"<td class=\"num\">{num(item['distance_km'])}</td>"
+                f"<td class=\"num\">{num(item['fuel_litres'])}</td>"
+                f"<td class=\"num\">{rate}</td></tr>"
+            )
+        parts.append("</table>")
+
+    if summary.fuel_outliers:
+        parts += ["<h2>Fuel outliers</h2>", "<ul>"]
+        for item in summary.fuel_outliers:
+            parts.append(
+                f"<li>{esc(item['vehicle'])}: {item['fuel_per_100km']} L/100 km "
+                f"({item['pct_above_median']}% above fleet median "
+                f"{item['fleet_median_per_100km']} L/100 km, "
+                f"{num(item['distance_km'])} km)</li>"
+            )
+        parts.append("</ul>")
+
+    if summary.maintenance:
+        parts += ["<h2>Maintenance watch</h2>", "<ul>"]
+        for item in summary.maintenance:
+            text = (
+                f"{esc(item['vehicle'])}: {esc(item['state'])}, "
+                f"{item['km_since_service']:,} km since service "
+                f"({item['km_remaining']:,} km remaining)"
+            )
+            avg_daily = item.get("avg_daily_km")
+            estimated = item.get("estimated_days_until_due")
+            if avg_daily is not None and estimated is not None:
+                if estimated == 0:
+                    text += f"; due now at recent pace {num(avg_daily)} km/day"
+                else:
+                    plural = "s" if estimated != 1 else ""
+                    text += (
+                        f"; ~{estimated:g} day{plural} until due at "
+                        f"recent pace {num(avg_daily)} km/day"
+                    )
+            parts.append(f"<li>{text}</li>")
+        parts.append("</ul>")
+
+    if summary.flags:
+        parts += ["<h2>Needs a look</h2>", "<ul>"]
+        parts += [f"<li>{esc(flag)}</li>" for flag in summary.flags]
+        parts.append("</ul>")
+
+    if errors:
+        parts += ["<h2>Rows skipped while loading</h2>", "<ul>"]
+        parts += [f"<li>{esc(error)}</li>" for error in errors]
+        parts.append("</ul>")
+
+    parts += ["</body>", "</html>"]
+    return "\n".join(parts) + "\n"
