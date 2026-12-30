@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 from ops_automation.alerts import alert_payload
 from ops_automation.ingest import MaintenanceRecord, Trip
-from ops_automation.report import build_summary, build_trend, render_markdown
+from ops_automation.report import build_summary, build_trend, render_html, render_markdown
 
 
 def trip(trip_id, status="completed", hours=5, distance=300, fuel=70, vehicle="TRK-101", driver="Ahmed"):
@@ -278,3 +278,42 @@ class SummaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HtmlReportTests(unittest.TestCase):
+    def test_html_is_standalone_document_with_all_sections(self):
+        record = MaintenanceRecord("TRK-101", 109700, 100000, 10000)
+        summary = build_summary([trip("T-1", hours=14)], [record])
+        text = render_html(summary, errors=["line 4: duplicate"])
+        self.assertTrue(text.startswith("<!DOCTYPE html>"))
+        self.assertIn("</html>", text)
+        self.assertIn("Daily operations summary", text)
+        self.assertIn("By driver", text)
+        self.assertIn("Maintenance watch", text)
+        self.assertIn("Needs a look", text)
+        self.assertIn("Rows skipped while loading", text)
+        self.assertIn("line 4: duplicate", text)
+        # Self-contained: no scripts or external assets to fetch.
+        self.assertNotIn("<script", text)
+        self.assertNotIn("http://", text)
+        self.assertNotIn("https://", text)
+
+    def test_html_escapes_free_text_from_the_export(self):
+        summary = build_summary(
+            [trip("T-1", driver="<script>alert(1)</script>", vehicle="A & B")]
+        )
+        text = render_html(summary)
+        self.assertNotIn("<script>alert(1)</script>", text)
+        self.assertIn("&lt;script&gt;", text)
+
+    def test_html_omits_empty_sections(self):
+        text = render_html(build_summary([]))
+        self.assertNotIn("By driver", text)
+        self.assertNotIn("Maintenance watch", text)
+        self.assertNotIn("Needs a look", text)
+
+    def test_html_includes_trend_when_compared(self):
+        previous = build_summary([trip("P-1")])
+        current = build_summary([trip("T-1"), trip("T-2")])
+        current.trend = build_trend(current, previous)
+        self.assertIn("Compared with previous period", render_html(current))
