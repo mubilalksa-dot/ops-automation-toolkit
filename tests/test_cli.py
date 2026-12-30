@@ -257,3 +257,28 @@ class StrictExitCodeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HtmlFormatTests(unittest.TestCase):
+    def test_report_format_defaults_to_markdown(self):
+        args = build_parser().parse_args(["report", "trips.csv"])
+        self.assertEqual(args.format, "markdown")
+
+    def test_report_html_end_to_end(self):
+        handle = tempfile.NamedTemporaryFile(
+            "w", suffix=".csv", delete=False, encoding="utf-8"
+        )
+        handle.write(
+            "trip_id,driver,vehicle,started_at,ended_at,distance_km,"
+            "fuel_litres,status\n"
+            "T-1,Ahmed,TRK-101,2026-12-01 06:30,2026-12-01 11:00,320,74,completed\n"
+        )
+        handle.close()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(
+                ["report", str(Path(handle.name)), "--format", "html"]
+            )
+        self.assertEqual(code, 0)
+        self.assertTrue(out.getvalue().startswith("<!DOCTYPE html>"))
+        self.assertIn("Ahmed", out.getvalue())
