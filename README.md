@@ -36,7 +36,8 @@ provided it covered at least 100 km of completed trips — so one short trip
 cannot flag a vehicle. That is the check that catches a slow leak or a
 vehicle that is suddenly drinking fuel, which one fleet-wide average hides.
 
-The summary can be printed as Markdown or JSON, or posted to a webhook, so
+The summary can be printed as Markdown or JSON, rendered as a standalone
+HTML page for emailing to the ops group, or posted to a webhook, so
 it drops into an n8n workflow (or Slack/Teams) without much glue code.
 
 No third-party dependencies. Python 3.11+ standard library only, because
@@ -83,6 +84,11 @@ ops-auto report trips.csv --maintenance maintenance.csv
 
 # Same thing as JSON, for another script to consume
 ops-auto report trips.csv --format json
+
+# Standalone HTML page (inline CSS, no scripts or external assets),
+# ready to attach to an email for the ops group
+ops-auto report trips.csv --maintenance maintenance.csv \
+  --format html --out report.html
 
 # Check an export first; --strict exits non-zero if any row is bad
 ops-auto validate trips.csv --strict
@@ -244,7 +250,9 @@ Tests cover the CSV edge cases I have actually hit (duplicates after a
 re-export, blank ids, comma-formatted numbers, mixed date formats),
 timezone conversion for `--tz`, the per-driver aggregation and sorting,
 the maintenance forecast's pace maths (including the no-pace and
-overdue cases), plus the summary maths. One test also
+overdue cases), the HTML report (standalone document, all sections
+present, free-text values escaped so an export cannot inject markup),
+plus the summary maths. One test also
 checks that the version in `pyproject.toml`, `ops_automation.__version__`
 and the newest CHANGELOG entry all agree, so a release bump cannot land
 in only one place. CI runs them on Python 3.11 and 3.12.
