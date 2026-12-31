@@ -38,6 +38,29 @@ Notes for whoever is on call when the morning summary does not show up.
   export is only as fresh as the workshop's last update. Confirm with the
   workshop before escalating.
 
+## Reading trips from the ERP API instead of the export
+
+If the ERP API is available, the morning job can skip the CSV export:
+
+```bash
+ops-auto report --api-url https://erp.example.invalid/api/trips \
+  --maintenance /data/exports/maintenance.csv
+```
+
+The endpoint returns the period's trips as JSON (a list, or a
+`{"trips": [...]}` object) with the CSV column names; the report,
+filters and `--strict` behave exactly as with a file, and bad records
+are listed as `record N: ...`. Set the bearer token in `OPS_API_TOKEN`,
+never in the command. If the run exits 2 with a `GET ... failed`
+message, the API is the problem — 4xx means check the token/URL, 5xx
+after retries means the gateway is down — do not fall back to
+yesterday's CSV and present it as today's. A body that is not valid
+JSON (for example an HTML login page from an expired session) also
+exits 2 on purpose: an empty-looking fetch must never read as a day
+with no trips. `validate` is CSV-only, so validate a saved copy of the
+JSON response by eye against `examples/trips-api.json` if the shape is
+in doubt.
+
 ## The export covers several days
 
 Do not hand-edit the CSV. Filter by start date instead:
