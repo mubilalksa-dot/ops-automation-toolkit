@@ -1,4 +1,4 @@
-"""CSV loading and validation.
+"""Trip and maintenance loading and validation, from CSV or an ERP API.
 
 The exports I work with are rarely clean: blank cells, duplicate trip ids
 after a re-export, numbers with commas in them. This module is strict about
@@ -63,8 +63,20 @@ class MaintenanceRecord:
         return "ok"
 
 
-def _number(raw: str) -> float:
-    return float(raw.replace(",", "").strip() or 0)
+def _number(raw) -> float:
+    # CSV values arrive as strings; API records may already be numbers
+    # (or null, which means the same as a blank CSV cell).
+    if raw is None:
+        return 0.0
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    return float(str(raw).replace(",", "").strip() or 0)
+
+
+def _text(raw) -> str:
+    if raw is None:
+        return ""
+    return str(raw).strip()
 
 
 def resolve_timezone(name: str) -> ZoneInfo:
@@ -75,10 +87,10 @@ def resolve_timezone(name: str) -> ZoneInfo:
         raise ValueError(f"unknown timezone: {name!r}") from exc
 
 
-def _moment(raw: str, tz: tzinfo | None = None) -> datetime:
+def _moment(raw, tz: tzinfo | None = None) -> datetime:
     # Exports come in both "2026-12-01 06:30" and ISO form depending on
     # which screen they were pulled from.
-    text = raw.strip().replace("Z", "+00:00")
+    text = str(raw).strip().replace("Z", "+00:00")
     moment = datetime.fromisoformat(text)
     if tz is None:
         # Default, historical behaviour: timestamps are taken as-is.
@@ -91,50 +103,104 @@ def _moment(raw: str, tz: tzinfo | None = None) -> datetime:
     return moment.astimezone(tz)
 
 
-def load_trips(
-    path: str | Path, *, tz: tzinfo | None = None
+TRIP_FIELDS = {"trip_id", "driver", "vehicle", "started_at", "distance_km", "status"}
+
+
+def _parse_trip_rows(
+    labelled_rows, *, tz: tzinfo | None = None
 ) -> tuple[list[Trip], list[str]]:
+    """Turn ``(label, row-dict)`` pairs into trips, collecting row errors.
+
+    Shared by the CSV loader (labels are ``line N``) and the API loader
+    (labels are ``record N``), so both inputs get exactly the same
+    validation, duplicate handling and error wording.
+    """
     trips: list[Trip] = []
     errors: list[str] = []
     seen: set[str] = set()
 
-    with open(path, newline="", encoding="utf-8-sig") as handle:
-        reader = csv.DictReader(handle)
-        required = {"trip_id", "driver", "vehicle", "started_at", "distance_km", "status"}
-        missing = required - set(reader.fieldnames or [])
+    for label, row in labelled_rows:
+        if not isinstance(row, dict):
+            errors.append(f"{label}: not an object, skipped")
+            continue
+        missing = TRIP_FIELDS - set(row)
         if missing:
-            raise ValueError(f"missing columns: {', '.join(sorted(missing))}")
-
-        for line, row in enumerate(reader, start=2):
-            trip_id = (row.get("trip_id") or "").strip()
-            if not trip_id:
-                errors.append(f"line {line}: blank trip_id, skipped")
-                continue
-            if trip_id in seen:
-                errors.append(f"line {line}: duplicate trip_id {trip_id}, skipped")
-                continue
-            try:
-                ended_raw = (row.get("ended_at") or "").strip()
-                trip = Trip(
-                    trip_id=trip_id,
-                    driver=(row.get("driver") or "").strip(),
-                    vehicle=(row.get("vehicle") or "").strip(),
-                    started_at=_moment(row["started_at"], tz),
-                    ended_at=_moment(ended_raw, tz) if ended_raw else None,
-                    distance_km=_number(row.get("distance_km") or "0"),
-                    fuel_litres=_number(row.get("fuel_litres") or "0"),
-                    status=(row.get("status") or "").strip().lower(),
-                )
-            except (TypeError, ValueError) as exc:
-                errors.append(f"line {line}: {exc}")
-                continue
-            if trip.distance_km < 0 or trip.fuel_litres < 0:
-                errors.append(f"line {line}: negative distance/fuel for {trip_id}")
-                continue
-            seen.add(trip_id)
-            trips.append(trip)
+            errors.append(
+                f"{label}: missing fields: {', '.join(sorted(missing))}, skipped"
+            )
+            continue
+        trip_id = _text(row.get("trip_id"))
+        if not trip_id:
+            errors.append(f"{label}: blank trip_id, skipped")
+            continue
+        if trip_id in seen:
+            errors.append(f"{label}: duplicate trip_id {trip_id}, skipped")
+            continue
+        try:
+            ended_raw = _text(row.get("ended_at"))
+            trip = Trip(
+                trip_id=trip_id,
+                driver=_text(row.get("driver")),
+                vehicle=_text(row.get("vehicle")),
+                started_at=_moment(row["started_at"], tz),
+                ended_at=_moment(ended_raw, tz) if ended_raw else None,
+                distance_km=_number(row.get("distance_km")),
+                fuel_litres=_number(row.get("fuel_litres")),
+                status=_text(row.get("status")).lower(),
+            )
+        except (TypeError, ValueError) as exc:
+            errors.append(f"{label}: {exc}")
+            continue
+        if trip.distance_km < 0 or trip.fuel_litres < 0:
+            errors.append(f"{label}: negative distance/fuel for {trip_id}")
+            continue
+        seen.add(trip_id)
+        trips.append(trip)
 
     return trips, errors
+
+
+def load_trips(
+    path: str | Path, *, tz: tzinfo | None = None
+) -> tuple[list[Trip], list[str]]:
+    with open(path, newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        missing = TRIP_FIELDS - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f"missing columns: {', '.join(sorted(missing))}")
+        rows = [(f"line {line}", row) for line, row in enumerate(reader, start=2)]
+
+    return _parse_trip_rows(rows, tz=tz)
+
+
+def load_trips_from_records(
+    records, *, tz: tzinfo | None = None
+) -> tuple[list[Trip], list[str]]:
+    """Build trips from API records (a list of JSON objects).
+
+    Each record uses the same field names as the trips CSV columns;
+    numbers may be real JSON numbers and ``ended_at`` may be null.
+    Bad records are collected as ``record N: ...`` errors, exactly like
+    bad CSV rows, instead of failing the whole report.
+    """
+    if not isinstance(records, list):
+        raise ValueError("API response must be a list of trip records")
+    rows = [(f"record {index}", record) for index, record in enumerate(records, start=1)]
+    return _parse_trip_rows(rows, tz=tz)
+
+
+def load_trips_from_api_payload(
+    payload, *, tz: tzinfo | None = None
+) -> tuple[list[Trip], list[str]]:
+    """Accept a bare list of records or an envelope ``{"trips": [...]}``."""
+    if isinstance(payload, dict):
+        if "trips" not in payload:
+            raise ValueError(
+                'API response object has no "trips" list; expected a list '
+                'of trip records or an object like {"trips": [...]}'
+            )
+        payload = payload["trips"]
+    return load_trips_from_records(payload, tz=tz)
 
 
 def filter_trips(
