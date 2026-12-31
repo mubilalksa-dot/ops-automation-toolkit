@@ -8,6 +8,8 @@ from ops_automation.ingest import (
     filter_trips,
     load_maintenance,
     load_trips,
+    load_trips_from_api_payload,
+    load_trips_from_records,
     resolve_timezone,
 )
 
@@ -184,6 +186,68 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual([r.state for r in records], ["due-soon"])
         with self.assertRaises(ValueError):
             load_maintenance(path, due_soon_km=-1)
+
+
+API_RECORD = {
+    "trip_id": "T-1",
+    "driver": "Ahmed",
+    "vehicle": "TRK-101",
+    "started_at": "2026-12-01 06:30",
+    "ended_at": "2026-12-01 11:00",
+    "distance_km": 320,
+    "fuel_litres": 74.5,
+    "status": "Completed",
+}
+
+
+class ApiRecordsTests(unittest.TestCase):
+    def test_records_accept_json_numbers_and_null_end_time(self):
+        open_trip = dict(API_RECORD, trip_id="T-2", ended_at=None, status="open")
+        trips, errors = load_trips_from_records([API_RECORD, open_trip])
+        self.assertEqual(errors, [])
+        self.assertEqual([t.trip_id for t in trips], ["T-1", "T-2"])
+        self.assertEqual(trips[0].distance_km, 320.0)
+        self.assertEqual(trips[0].status, "completed")
+        self.assertAlmostEqual(trips[0].duration_hours, 4.5)
+        self.assertIsNone(trips[1].ended_at)
+
+    def test_bad_records_are_reported_not_fatal(self):
+        records = [
+            API_RECORD,
+            dict(API_RECORD),  # duplicate trip_id
+            dict(API_RECORD, trip_id="T-3", started_at="not-a-date"),
+            dict(API_RECORD, trip_id=""),  # blank id
+            {"trip_id": "T-4"},  # missing fields
+            "not-an-object",
+        ]
+        trips, errors = load_trips_from_records(records)
+        self.assertEqual([t.trip_id for t in trips], ["T-1"])
+        self.assertEqual(len(errors), 5)
+        self.assertTrue(all(e.startswith("record ") for e in errors))
+
+    def test_records_must_be_a_list(self):
+        with self.assertRaises(ValueError):
+            load_trips_from_records({"trip_id": "T-1"})
+
+    def test_payload_accepts_bare_list_and_trips_envelope(self):
+        for payload in ([API_RECORD], {"trips": [API_RECORD]}):
+            trips, errors = load_trips_from_api_payload(payload)
+            self.assertEqual(errors, [])
+            self.assertEqual([t.trip_id for t in trips], ["T-1"])
+
+    def test_payload_object_without_trips_is_rejected(self):
+        with self.assertRaises(ValueError):
+            load_trips_from_api_payload({"results": [API_RECORD]})
+
+    def test_api_records_respect_tz_like_csv_rows(self):
+        record = dict(
+            API_RECORD,
+            started_at="2026-11-30T22:30:00Z",
+            ended_at="2026-12-01T02:00:00Z",
+        )
+        trips, _ = load_trips_from_records([record], tz=ZoneInfo("Asia/Riyadh"))
+        kept = filter_trips(trips, on_date=date(2026, 12, 1))
+        self.assertEqual([t.trip_id for t in kept], ["T-1"])
 
 
 if __name__ == "__main__":
