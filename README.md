@@ -4,7 +4,9 @@ Small Python tools I use to turn fleet / ERP CSV exports into a daily
 operations summary, instead of cleaning the same spreadsheet by hand every
 morning.
 
-It reads a trips export (and optionally a maintenance export), checks the
+It reads a trips export — a CSV file, or the same records as JSON from
+the ERP's REST API with `--api-url` — and optionally a maintenance
+export, checks the
 rows, and produces a short report: completed/open/cancelled trips, distance
 and fuel, the busiest vehicles, vehicles due or overdue for service, and a
 list of rows that need a human look — long trips, completed trips with no
@@ -124,6 +126,11 @@ ops-auto notify trips.csv --maintenance maintenance.csv \
 
 # See the payload without sending anything
 ops-auto notify trips.csv --webhook https://example.invalid --dry-run
+
+# Or skip the CSV export entirely and read trips from the ERP's REST
+# API instead (same report; the CSV path is simply omitted)
+ops-auto report --api-url https://your-erp.example/api/trips \
+  --maintenance maintenance.csv
 ```
 
 If the webhook needs a bearer token, set `OPS_WEBHOOK_TOKEN` in the
@@ -191,6 +198,26 @@ timestamps move together. An unknown timezone name is rejected before
 the report runs. With `--compare`, the same `--tz` applies to the
 previous period's export too.
 
+### Trips from the ERP REST API instead of a CSV
+
+`report` and `notify` also accept `--api-url URL` in place of the trips
+CSV path (the two cannot be combined, and one of them is required). The
+endpoint must return JSON: either a bare list of trip records or an
+object with a `trips` list, using the same field names as the CSV
+columns above. Numbers may be real JSON numbers and `ended_at` may be
+`null` for open trips — `examples/trips-api.json` shows the shape with
+fictional data. Records go through exactly the same validation as CSV
+rows: duplicates, blank ids and unparseable rows are skipped and listed
+as `record N: ...` under "Rows skipped while loading", and `--date`,
+`--since`, `--tz`, the thresholds and `--strict` all behave as usual.
+If the endpoint needs a bearer token, set `OPS_API_TOKEN` in the
+environment (never on the command line). The fetch retries 5xx
+responses and fails fast on 4xx, like the webhook client; an
+unreachable endpoint, a 4xx, or a body that is not valid JSON in the
+shape above means the command could not run at all, so it exits 2
+instead of reporting a misleading "no trips" day. The maintenance
+export stays a CSV either way, and `validate` remains CSV-only.
+
 `--compare PREVIOUS.csv` adds a "Compared with previous period" section
 with the change in trips, completed trips, distance, fuel and fuel use
 (L/100 km), each with its percentage change. It is stateless: the previous
@@ -209,7 +236,7 @@ without parsing the output:
 | --- | --- |
 | `0` | Success. Without `--strict`, skipped rows are listed in the report and do not change this. |
 | `1` | `--strict` found bad input rows (on `notify`, the webhook is not called), or the webhook call itself failed. |
-| `2` | The command could not run at all: bad arguments, or an unreadable / malformed input file. |
+| `2` | The command could not run at all: bad arguments, an unreadable / malformed input file, or an unreachable / misbehaving `--api-url` endpoint. |
 
 `--strict` is available on `validate`, `report` and `notify`. It never
 changes the report itself — only the exit code (and, for `notify`,
@@ -252,15 +279,18 @@ timezone conversion for `--tz`, the per-driver aggregation and sorting,
 the maintenance forecast's pace maths (including the no-pace and
 overdue cases), the HTML report (standalone document, all sections
 present, free-text values escaped so an export cannot inject markup),
-plus the summary maths. One test also
+the API input (JSON records parsed with the same validation as CSV
+rows, the `fetch_json` retry / fail-fast contract, and `--api-url`
+end to end with the fetch stubbed), plus the summary maths. One test also
 checks that the version in `pyproject.toml`, `ops_automation.__version__`
 and the newest CHANGELOG entry all agree, so a release bump cannot land
 in only one place. CI runs them on Python 3.11 and 3.12.
 
 ## Limitations / things I want to add
 
-- CSV only for now. The ERP also offers an API, but the export is what the
-  ops team already trusts, so that came first.
+- The API input is read-only and all-at-once: one GET returns the whole
+  period's trips. There is no pagination or incremental sync, and the
+  maintenance export is still a CSV.
 - Fuel outliers compare each vehicle with the same day's fleet median.
   A baseline built from a vehicle's own history would be sharper, but that
   needs stored history (see the next point).
