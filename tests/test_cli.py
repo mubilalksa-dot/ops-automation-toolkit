@@ -4,7 +4,9 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
+from ops_automation.api_client import ApiError
 from ops_automation.cli import build_parser, main
 
 
@@ -282,3 +284,72 @@ class HtmlFormatTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(out.getvalue().startswith("<!DOCTYPE html>"))
         self.assertIn("Ahmed", out.getvalue())
+
+
+class ApiUrlOptionTests(unittest.TestCase):
+    RECORDS = [
+        {
+            "trip_id": "T-1",
+            "driver": "Ahmed",
+            "vehicle": "TRK-101",
+            "started_at": "2026-12-01 06:30",
+            "ended_at": "2026-12-01 11:00",
+            "distance_km": 320,
+            "fuel_litres": 74,
+            "status": "completed",
+        }
+    ]
+
+    def test_api_url_defaults_to_none(self):
+        for argv in (
+            ["report", "trips.csv"],
+            ["notify", "trips.csv", "--webhook", "https://example.invalid"],
+        ):
+            self.assertIsNone(build_parser().parse_args(argv).api_url)
+
+    def test_report_from_api_end_to_end(self):
+        with mock.patch(
+            "ops_automation.cli.fetch_json", return_value=self.RECORDS
+        ) as fetch:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main(["report", "--api-url", "https://erp.example.invalid/trips"])
+        self.assertEqual(code, 0)
+        self.assertIn("Trips: 1 (1 completed", out.getvalue())
+        fetch.assert_called_once()
+
+    def test_notify_from_api_dry_run_end_to_end(self):
+        with mock.patch("ops_automation.cli.fetch_json", return_value=self.RECORDS):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main(
+                    [
+                        "notify",
+                        "--api-url",
+                        "https://erp.example.invalid/trips",
+                        "--webhook",
+                        "https://example.invalid/hook",
+                        "--dry-run",
+                    ]
+                )
+        self.assertEqual(code, 0)
+        self.assertIn('"headline": "1/1 trips completed', out.getvalue())
+
+    def test_csv_path_and_api_url_together_exit_2(self):
+        with redirect_stdout(io.StringIO()):
+            code = main(
+                ["report", "trips.csv", "--api-url", "https://erp.example.invalid/trips"]
+            )
+        self.assertEqual(code, 2)
+
+    def test_no_input_at_all_exits_2(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["report"]), 2)
+
+    def test_unreachable_api_exits_2(self):
+        with mock.patch(
+            "ops_automation.cli.fetch_json", side_effect=ApiError("GET failed")
+        ):
+            with redirect_stdout(io.StringIO()):
+                code = main(["report", "--api-url", "https://erp.example.invalid/trips"])
+        self.assertEqual(code, 2)
