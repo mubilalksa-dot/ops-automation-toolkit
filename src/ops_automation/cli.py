@@ -9,12 +9,13 @@ import sys
 from datetime import datetime
 
 from .alerts import alert_payload
-from .api_client import ApiError, post_json
+from .api_client import ApiError, fetch_json, post_json
 from .ingest import (
     DUE_SOON_KM,
     filter_trips,
     load_maintenance,
     load_trips,
+    load_trips_from_api_payload,
     resolve_timezone,
 )
 from .report import (
@@ -121,9 +122,40 @@ def _add_threshold_args(parser) -> None:
     )
 
 
+def _add_api_arg(parser) -> None:
+    parser.add_argument(
+        "--api-url",
+        metavar="URL",
+        default=None,
+        help="fetch trips as JSON from this ERP REST endpoint instead of "
+        "a CSV file (a list of records with the CSV column names, or an "
+        'object like {"trips": [...]}); the bearer token, if any, comes '
+        "from the OPS_API_TOKEN environment variable. Cannot be combined "
+        "with a trips CSV path",
+    )
+
+
+def _load_trips_source(args, tz):
+    api_url = getattr(args, "api_url", None)
+    trips_path = getattr(args, "trips", None)
+    if trips_path and api_url:
+        raise ValueError("pass either a trips CSV path or --api-url, not both")
+    if api_url:
+        try:
+            payload = fetch_json(api_url, token=os.environ.get("OPS_API_TOKEN"))
+        except ApiError as exc:
+            # An unreachable/misbehaving API means the command could not
+            # run at all, like an unreadable input file: exit code 2.
+            raise ValueError(str(exc)) from exc
+        return load_trips_from_api_payload(payload, tz=tz)
+    if not trips_path:
+        raise ValueError("a trips CSV path or --api-url is required")
+    return load_trips(trips_path, tz=tz)
+
+
 def _load(args):
     tz = getattr(args, "tz", None)
-    trips, errors = load_trips(args.trips, tz=tz)
+    trips, errors = _load_trips_source(args, tz)
     trips = filter_trips(
         trips,
         on_date=getattr(args, "date", None),
@@ -225,17 +257,21 @@ def cmd_notify(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ops-auto",
-        description="Fleet/ERP operations reporting from plain CSV exports.",
+        description="Fleet/ERP operations reporting from CSV exports or an ERP API.",
         epilog="exit codes (all commands): 0 = success; 1 = --strict found "
         "bad input rows, or the webhook call failed; 2 = the command "
         "could not run at all (bad arguments, unreadable or malformed "
-        "input file). Without --strict, skipped rows are listed in the "
+        "input, or an unreachable/misbehaving --api-url endpoint). "
+        "Without --strict, skipped rows are listed in the "
         "report and the exit code stays 0.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     report = sub.add_parser("report", help="build the daily summary")
-    report.add_argument("trips", help="trips CSV export")
+    report.add_argument(
+        "trips", nargs="?", help="trips CSV export (omit when --api-url is used)"
+    )
+    _add_api_arg(report)
     report.add_argument("--maintenance", help="maintenance CSV export")
     report.add_argument(
         "--format", choices=["markdown", "json", "html"], default="markdown"
@@ -259,7 +295,10 @@ def build_parser() -> argparse.ArgumentParser:
     validate.set_defaults(func=cmd_validate)
 
     notify = sub.add_parser("notify", help="send the summary to a webhook")
-    notify.add_argument("trips", help="trips CSV export")
+    notify.add_argument(
+        "trips", nargs="?", help="trips CSV export (omit when --api-url is used)"
+    )
+    _add_api_arg(notify)
     notify.add_argument("--maintenance", help="maintenance CSV export")
     notify.add_argument("--webhook", required=True, help="webhook URL (n8n, Slack, ...)")
     notify.add_argument("--dry-run", action="store_true", help="print payload, send nothing")
