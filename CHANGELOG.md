@@ -10,6 +10,15 @@ checks that they cannot drift apart.
 
 ### Added
 
+- ERP REST API input: `report` and `notify` accept `--api-url URL` in
+  place of the trips CSV path. The endpoint returns JSON — a list of
+  trip records with the CSV column names, or a `{"trips": [...]}` object
+  — and the records pass through the same validation, date/timezone
+  filtering, thresholds and `--strict` handling as CSV rows, with bad
+  records listed as `record N: ...`. The bearer token comes from
+  `OPS_API_TOKEN`; fetch failures (unreachable, 4xx, non-JSON) exit 2
+  rather than reporting an empty day. Fictional sample payload in
+  `examples/trips-api.json` (2026-12-31).
 - HTML report output: `report --format html` renders the same summary
   as a standalone HTML document (inline CSS only, no scripts or
   external assets) for emailing to the ops group, with every section
