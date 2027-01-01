@@ -61,6 +61,16 @@ with no trips. `validate` is CSV-only, so validate a saved copy of the
 JSON response by eye against `examples/trips-api.json` if the shape is
 in doubt.
 
+If the endpoint caps its page size, that is handled: a
+`{"trips": [...], "next": ...}` or `{"trips": [...], "page": ...,
+"total_pages": ...}` envelope is followed to the last page and all
+pages are merged before the report is built. An exit 2 mentioning
+pagination means the pages disagreed with each other — a later page
+without a `trips` list, a `next` link looping back, or more than 100
+pages — and the run reported nothing rather than a first-page-only
+summary that would look like a quiet day. Check the endpoint's page
+size and envelope shape; do not work around it by reporting one page.
+
 ## The export covers several days
 
 Do not hand-edit the CSV. Filter by start date instead:
