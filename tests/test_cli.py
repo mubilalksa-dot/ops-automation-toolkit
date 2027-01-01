@@ -309,7 +309,7 @@ class ApiUrlOptionTests(unittest.TestCase):
 
     def test_report_from_api_end_to_end(self):
         with mock.patch(
-            "ops_automation.cli.fetch_json", return_value=self.RECORDS
+            "ops_automation.cli.fetch_trips", return_value=self.RECORDS
         ) as fetch:
             out = io.StringIO()
             with redirect_stdout(out):
@@ -319,7 +319,7 @@ class ApiUrlOptionTests(unittest.TestCase):
         fetch.assert_called_once()
 
     def test_notify_from_api_dry_run_end_to_end(self):
-        with mock.patch("ops_automation.cli.fetch_json", return_value=self.RECORDS):
+        with mock.patch("ops_automation.cli.fetch_trips", return_value=self.RECORDS):
             out = io.StringIO()
             with redirect_stdout(out):
                 code = main(
@@ -335,6 +335,48 @@ class ApiUrlOptionTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('"headline": "1/1 trips completed', out.getvalue())
 
+    def test_report_from_paginated_api_merges_all_pages(self):
+        second = dict(self.RECORDS[0], trip_id="T-2")
+        pages = {
+            "https://erp.example.invalid/trips": {
+                "trips": self.RECORDS,
+                "next": "https://erp.example.invalid/trips?page=2",
+            },
+            "https://erp.example.invalid/trips?page=2": {
+                "trips": [second],
+                "next": None,
+            },
+        }
+
+        def fake_urlopen(request, timeout=None):
+            import json as _json
+
+            class _Response:
+                status = 200
+
+                def read(self):
+                    return _json.dumps(pages[request.full_url]).encode("utf-8")
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+            return _Response()
+
+        with mock.patch(
+            "ops_automation.api_client.urllib.request.urlopen",
+            side_effect=fake_urlopen,
+        ):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main(
+                    ["report", "--api-url", "https://erp.example.invalid/trips"]
+                )
+        self.assertEqual(code, 0)
+        self.assertIn("Trips: 2 (2 completed", out.getvalue())
+
     def test_csv_path_and_api_url_together_exit_2(self):
         with redirect_stdout(io.StringIO()):
             code = main(
@@ -348,7 +390,7 @@ class ApiUrlOptionTests(unittest.TestCase):
 
     def test_unreachable_api_exits_2(self):
         with mock.patch(
-            "ops_automation.cli.fetch_json", side_effect=ApiError("GET failed")
+            "ops_automation.cli.fetch_trips", side_effect=ApiError("GET failed")
         ):
             with redirect_stdout(io.StringIO()):
                 code = main(["report", "--api-url", "https://erp.example.invalid/trips"])
