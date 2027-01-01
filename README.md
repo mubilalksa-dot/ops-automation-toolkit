@@ -218,6 +218,18 @@ shape above means the command could not run at all, so it exits 2
 instead of reporting a misleading "no trips" day. The maintenance
 export stays a CSV either way, and `validate` remains CSV-only.
 
+If the endpoint paginates, the fetch follows it to the last page and
+merges every page's records before validation, so a page-size cap
+cannot quietly turn the report into a first-page-only summary. Both
+common conventions work: a `{"trips": [...], "next": URL}` envelope
+(`next` is `null` on the last page and may be relative), and a
+`{"trips": [...], "page": 1, "total_pages": N}` envelope, where the
+next page is the same URL with its `page` query parameter advanced.
+A page that changes shape, a `next` link that cycles back, or more
+than 100 pages is an error and exits 2 — a partial period must never
+read as a complete one. Single-page responses behave exactly as
+before.
+
 `--compare PREVIOUS.csv` adds a "Compared with previous period" section
 with the change in trips, completed trips, distance, fuel and fuel use
 (L/100 km), each with its percentage change. It is stateless: the previous
@@ -280,7 +292,9 @@ the maintenance forecast's pace maths (including the no-pace and
 overdue cases), the HTML report (standalone document, all sections
 present, free-text values escaped so an export cannot inject markup),
 the API input (JSON records parsed with the same validation as CSV
-rows, the `fetch_json` retry / fail-fast contract, and `--api-url`
+rows, the `fetch_json` retry / fail-fast contract, pagination
+followed and merged for both the `next`-link and `page`/`total_pages`
+envelope shapes — with cycle and page-limit guards — and `--api-url`
 end to end with the fetch stubbed), plus the summary maths. One test also
 checks that the version in `pyproject.toml`, `ops_automation.__version__`
 and the newest CHANGELOG entry all agree, so a release bump cannot land
@@ -288,9 +302,9 @@ in only one place. CI runs them on Python 3.11 and 3.12.
 
 ## Limitations / things I want to add
 
-- The API input is read-only and all-at-once: one GET returns the whole
-  period's trips. There is no pagination or incremental sync, and the
-  maintenance export is still a CSV.
+- The API input is read-only: paginated endpoints are followed to the
+  last page, but there is no incremental sync — each run still reads
+  the whole period — and the maintenance export is still a CSV.
 - Fuel outliers compare each vehicle with the same day's fleet median.
   A baseline built from a vehicle's own history would be sharper, but that
   needs stored history (see the next point).

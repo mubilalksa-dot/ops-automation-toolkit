@@ -10,6 +10,16 @@ checks that they cannot drift apart.
 
 ### Added
 
+- Paginated ERP API fetching: `--api-url` now follows a paginated
+  endpoint to its last page and merges every page's records before
+  validation, instead of silently reporting only the first page.
+  Both envelope conventions are supported — `{"trips": [...],
+  "next": URL}` (`null` on the last page, relative links resolved)
+  and `{"trips": [...], "page": N, "total_pages": M}` (the `page`
+  query parameter is advanced, other parameters preserved). A page
+  that changes shape, a cycling `next` link, invalid pagination
+  fields, or more than 100 pages exits 2 rather than reporting a
+  partial period. Single-page responses are unchanged (2027-01-01).
 - ERP REST API input: `report` and `notify` accept `--api-url URL` in
   place of the trips CSV path. The endpoint returns JSON — a list of
   trip records with the CSV column names, or a `{"trips": [...]}` object
