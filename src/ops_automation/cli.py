@@ -9,7 +9,7 @@ import sys
 from datetime import datetime
 
 from .alerts import alert_payload
-from .api_client import ApiError, fetch_json, post_json
+from .api_client import ApiError, fetch_trips, post_json
 from .ingest import (
     DUE_SOON_KM,
     filter_trips,
@@ -129,7 +129,9 @@ def _add_api_arg(parser) -> None:
         default=None,
         help="fetch trips as JSON from this ERP REST endpoint instead of "
         "a CSV file (a list of records with the CSV column names, or an "
-        'object like {"trips": [...]}); the bearer token, if any, comes '
+        'object like {"trips": [...]}); a paginated endpoint is followed '
+        "to its last page (a 'next' link, or page/total_pages) so the "
+        "report covers the whole period; the bearer token, if any, comes "
         "from the OPS_API_TOKEN environment variable. Cannot be combined "
         "with a trips CSV path",
     )
@@ -142,7 +144,7 @@ def _load_trips_source(args, tz):
         raise ValueError("pass either a trips CSV path or --api-url, not both")
     if api_url:
         try:
-            payload = fetch_json(api_url, token=os.environ.get("OPS_API_TOKEN"))
+            payload = fetch_trips(api_url, token=os.environ.get("OPS_API_TOKEN"))
         except ApiError as exc:
             # An unreachable/misbehaving API means the command could not
             # run at all, like an unreadable input file: exit code 2.
