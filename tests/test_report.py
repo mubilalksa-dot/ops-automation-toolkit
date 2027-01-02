@@ -3,7 +3,13 @@ from datetime import datetime, timedelta
 
 from ops_automation.alerts import alert_payload
 from ops_automation.ingest import MaintenanceRecord, Trip
-from ops_automation.report import build_summary, build_trend, render_html, render_markdown
+from ops_automation.report import (
+    build_fuel_history,
+    build_summary,
+    build_trend,
+    render_html,
+    render_markdown,
+)
 
 
 def trip(trip_id, status="completed", hours=5, distance=300, fuel=70, vehicle="TRK-101", driver="Ahmed"):
@@ -201,6 +207,76 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(trend["distance_km"]["delta"], 300.0)
         self.assertIsNone(trend["distance_km"]["pct_change"])
         self.assertIsNone(trend["fuel_per_100km"]["previous"])
+
+    def test_fuel_history_flags_vehicle_worse_than_itself(self):
+        # TRK-1 went from 20 to 32 L/100 km (+60%) against its own
+        # previous period, even though the fleet median moved with it
+        # and the median check alone flags nobody here.
+        previous = [
+            trip("P-1", distance=300, fuel=60, vehicle="TRK-1"),
+            trip("P-2", distance=300, fuel=60, vehicle="TRK-2"),
+        ]
+        current = [
+            trip("T-1", distance=300, fuel=96, vehicle="TRK-1"),
+            # TRK-2 is unchanged against itself, so it is not flagged.
+            trip("T-2", distance=300, fuel=60, vehicle="TRK-2"),
+        ]
+        history = build_fuel_history(current, previous)
+        self.assertEqual(len(history), 1)
+        entry = history[0]
+        self.assertEqual(entry["vehicle"], "TRK-1")
+        self.assertAlmostEqual(entry["fuel_per_100km"], 32.0)
+        self.assertAlmostEqual(entry["previous_fuel_per_100km"], 20.0)
+        self.assertAlmostEqual(entry["pct_above_own_previous"], 60.0)
+
+    def test_fuel_history_boundary_is_not_flagged(self):
+        # Exactly 25% above its own previous rate is not *more than*
+        # 25% above it, matching the fleet-median check's boundary.
+        previous = [trip("P-1", distance=300, fuel=60, vehicle="TRK-1")]
+        current = [trip("T-1", distance=300, fuel=75, vehicle="TRK-1")]
+        self.assertEqual(build_fuel_history(current, previous), [])
+
+    def test_fuel_history_needs_minimum_distance_in_both_periods(self):
+        previous = [trip("P-1", distance=300, fuel=60, vehicle="TRK-1")]
+        short_current = [trip("T-1", distance=40, fuel=40, vehicle="TRK-1")]
+        self.assertEqual(build_fuel_history(short_current, previous), [])
+        short_previous = [trip("P-1", distance=40, fuel=8, vehicle="TRK-1")]
+        current = [trip("T-1", distance=300, fuel=120, vehicle="TRK-1")]
+        self.assertEqual(build_fuel_history(current, short_previous), [])
+
+    def test_fuel_history_skips_new_and_zero_previous_vehicles(self):
+        previous = [
+            trip("P-1", distance=300, fuel=60, vehicle="TRK-1"),
+            trip("P-2", distance=300, fuel=0, vehicle="TRK-2"),
+        ]
+        current = [
+            # New vehicle: no own history to compare against.
+            trip("T-1", distance=300, fuel=120, vehicle="TRK-9"),
+            # Previous rate was 0 (no fuel recorded): no honest baseline.
+            trip("T-2", distance=300, fuel=120, vehicle="TRK-2"),
+            trip("T-3", distance=300, fuel=60, vehicle="TRK-1"),
+        ]
+        self.assertEqual(build_fuel_history(current, previous), [])
+
+    def test_fuel_history_ignores_open_and_cancelled_trips(self):
+        previous = [trip("P-1", distance=300, fuel=60, vehicle="TRK-1")]
+        current = [
+            trip("T-1", status="open", distance=300, fuel=120, vehicle="TRK-1"),
+            trip("T-2", status="cancelled", distance=300, fuel=120, vehicle="TRK-1"),
+        ]
+        self.assertEqual(build_fuel_history(current, previous), [])
+
+    def test_fuel_history_in_markdown_html_json_and_payload(self):
+        previous = [trip("P-1", distance=300, fuel=60, vehicle="TRK-1")]
+        current_trips = [trip("T-1", distance=300, fuel=96, vehicle="TRK-1")]
+        summary = build_summary(current_trips)
+        summary.fuel_history = build_fuel_history(current_trips, previous)
+        self.assertIn("Fuel vs own history", render_markdown(summary))
+        self.assertIn("Fuel vs own history", render_html(summary))
+        self.assertEqual(summary.to_dict()["fuel_history"], summary.fuel_history)
+        payload = alert_payload(summary)
+        self.assertEqual(payload["fuel_history"], summary.fuel_history)
+        self.assertEqual(payload["severity"], "normal")
 
     def test_no_trend_section_without_compare(self):
         summary = build_summary([trip("T-1")])

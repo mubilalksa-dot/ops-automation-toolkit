@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -188,6 +189,23 @@ class CompareOptionTests(unittest.TestCase):
         self.assertIn("Compared with previous period", text)
         self.assertIn("Trips: 2 vs 1 (+1, +100.0%)", text)
         self.assertIn("Distance (completed): 600.0 km vs 300.0 km", text)
+
+    def test_report_compare_flags_fuel_vs_own_history_end_to_end(self):
+        current = self._write_csv(
+            "T-1,Ahmed,TRK-101,2026-12-01 06:30,2026-12-01 11:00,300,96,completed\n"
+        )
+        previous = self._write_csv(
+            "P-1,Ahmed,TRK-101,2026-11-30 06:30,2026-11-30 11:00,300,60,completed\n"
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["report", current, "--compare", previous, "--format", "json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        history = payload["summary"]["fuel_history"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["vehicle"], "TRK-101")
+        self.assertAlmostEqual(history[0]["pct_above_own_previous"], 60.0)
 
 
 class StrictExitCodeTests(unittest.TestCase):
