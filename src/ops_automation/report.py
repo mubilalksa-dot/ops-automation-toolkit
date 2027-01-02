@@ -33,6 +33,7 @@ class Summary:
     drivers: list[dict] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
     fuel_outliers: list[dict] = field(default_factory=list)
+    fuel_history: list[dict] = field(default_factory=list)
     maintenance: list[dict] = field(default_factory=list)
     trend: dict | None = None
 
@@ -78,6 +79,68 @@ def _fuel_outliers(
             )
     outliers.sort(key=lambda item: item["fuel_per_100km"], reverse=True)
     return outliers
+
+
+def _completed_fuel_by_vehicle(trips: list[Trip]) -> dict[str, tuple[float, float]]:
+    """Completed distance/fuel totals per vehicle, for fuel rates."""
+    totals: dict[str, tuple[float, float]] = {}
+    for trip in trips:
+        if trip.status != "completed":
+            continue
+        distance, fuel = totals.get(trip.vehicle, (0.0, 0.0))
+        totals[trip.vehicle] = (distance + trip.distance_km, fuel + trip.fuel_litres)
+    return totals
+
+
+def build_fuel_history(
+    current_trips: list[Trip],
+    previous_trips: list[Trip],
+    *,
+    min_distance_km: float = FUEL_MIN_DISTANCE_KM,
+    flag_ratio: float = FUEL_FLAG_RATIO,
+) -> list[dict]:
+    """Vehicles burning far more fuel than *they themselves* did before.
+
+    The fleet-median check in :func:`_fuel_outliers` cannot tell a
+    vehicle that has always been thirsty from one that suddenly got
+    worse. This compares each vehicle with its own rate in the
+    previous period's export — the same stateless ``--compare`` file,
+    so nothing is stored between runs. A vehicle only takes part when
+    it covered at least ``min_distance_km`` of completed trips in
+    *both* periods and its previous rate was above 0; it is flagged
+    when its current rate is more than ``flag_ratio`` times its own
+    previous rate (the same 25% margin as the fleet check).
+    """
+    current = _completed_fuel_by_vehicle(current_trips)
+    previous = _completed_fuel_by_vehicle(previous_trips)
+    flagged = []
+    for vehicle, (cur_distance, cur_fuel) in current.items():
+        if vehicle not in previous:
+            continue
+        prev_distance, prev_fuel = previous[vehicle]
+        if cur_distance < min_distance_km or prev_distance < min_distance_km:
+            continue
+        if cur_distance <= 0 or prev_distance <= 0:
+            continue
+        previous_rate = prev_fuel / prev_distance * 100
+        if previous_rate <= 0:
+            continue
+        current_rate = cur_fuel / cur_distance * 100
+        if current_rate > previous_rate * flag_ratio:
+            flagged.append(
+                {
+                    "vehicle": vehicle,
+                    "distance_km": round(cur_distance, 1),
+                    "previous_distance_km": round(prev_distance, 1),
+                    "fuel_per_100km": round(current_rate, 2),
+                    "previous_fuel_per_100km": round(previous_rate, 2),
+                    "pct_above_own_previous": round(
+                        (current_rate / previous_rate - 1) * 100, 1
+                    ),
+                }
+            )
+    flagged.sort(key=lambda item: item["pct_above_own_previous"], reverse=True)
+    return flagged
 
 
 def build_summary(
@@ -329,6 +392,16 @@ def render_markdown(summary: Summary, errors: list[str] | None = None) -> str:
                 f"{item['distance_km']:,.1f} km)"
             )
 
+    if summary.fuel_history:
+        lines += ["", "## Fuel vs own history", ""]
+        for item in summary.fuel_history:
+            lines.append(
+                f"- {item['vehicle']}: {item['fuel_per_100km']} L/100 km "
+                f"({item['pct_above_own_previous']}% above its own previous "
+                f"{item['previous_fuel_per_100km']} L/100 km, "
+                f"{item['distance_km']:,.1f} km)"
+            )
+
     if summary.maintenance:
         lines += ["", "## Maintenance watch", ""]
         for item in summary.maintenance:
@@ -471,6 +544,17 @@ def render_html(summary: Summary, errors: list[str] | None = None) -> str:
                 f"<li>{esc(item['vehicle'])}: {item['fuel_per_100km']} L/100 km "
                 f"({item['pct_above_median']}% above fleet median "
                 f"{item['fleet_median_per_100km']} L/100 km, "
+                f"{num(item['distance_km'])} km)</li>"
+            )
+        parts.append("</ul>")
+
+    if summary.fuel_history:
+        parts += ["<h2>Fuel vs own history</h2>", "<ul>"]
+        for item in summary.fuel_history:
+            parts.append(
+                f"<li>{esc(item['vehicle'])}: {item['fuel_per_100km']} L/100 km "
+                f"({item['pct_above_own_previous']}% above its own previous "
+                f"{item['previous_fuel_per_100km']} L/100 km, "
                 f"{num(item['distance_km'])} km)</li>"
             )
         parts.append("</ul>")
