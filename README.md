@@ -38,6 +38,16 @@ provided it covered at least 100 km of completed trips — so one short trip
 cannot flag a vehicle. That is the check that catches a slow leak or a
 vehicle that is suddenly drinking fuel, which one fleet-wide average hides.
 
+When `--compare` supplies the previous period's export, each vehicle is
+also compared with *itself*: a vehicle more than 25% above its own
+previous rate is listed under "Fuel vs own history" (`fuel_history` in
+JSON and the webhook payload). That catches a vehicle that got worse
+even when the whole fleet moved with it — and stays quiet about a
+vehicle that has always been thirsty but is no worse than before. A
+vehicle only takes part when it covered at least 100 km of completed
+trips in both periods and its previous rate was above 0, so a new
+vehicle or a period with no fuel recorded gets no invented baseline.
+
 The summary can be printed as Markdown or JSON, rendered as a standalone
 HTML page for emailing to the ops group, or posted to a webhook, so
 it drops into an n8n workflow (or Slack/Teams) without much glue code.
@@ -237,7 +247,9 @@ export is supplied on the command line and used exactly as given (the
 current period's `--date`/`--since` filter does not apply to it), and
 nothing is stored between runs. A percentage is omitted when the previous
 value is 0. In JSON output the same numbers appear under `trend`, and
-`notify` includes them in the webhook payload.
+`notify` includes them in the webhook payload. The same previous export
+also drives the per-vehicle "Fuel vs own history" check described above,
+so no separate history file or database is needed for that either.
 
 ## Exit codes
 
@@ -291,7 +303,9 @@ timezone conversion for `--tz`, the per-driver aggregation and sorting,
 the maintenance forecast's pace maths (including the no-pace and
 overdue cases), the HTML report (standalone document, all sections
 present, free-text values escaped so an export cannot inject markup),
-the API input (JSON records parsed with the same validation as CSV
+the per-vehicle fuel check against each vehicle's own previous rate
+(the 25% margin, the 100 km guard in both periods, and the new-vehicle
+and zero-previous-rate cases), the API input (JSON records parsed with the same validation as CSV
 rows, the `fetch_json` retry / fail-fast contract, pagination
 followed and merged for both the `next`-link and `page`/`total_pages`
 envelope shapes — with cycle and page-limit guards — and `--api-url`
@@ -305,12 +319,13 @@ in only one place. CI runs them on Python 3.11 and 3.12.
 - The API input is read-only: paginated endpoints are followed to the
   last page, but there is no incremental sync — each run still reads
   the whole period — and the maintenance export is still a CSV.
-- Fuel outliers compare each vehicle with the same day's fleet median.
-  A baseline built from a vehicle's own history would be sharper, but that
-  needs stored history (see the next point).
-- No database. Each run is stateless; the week-over-week trend works by
-  passing the previous period's export with `--compare`, not by storing
-  history.
+- Fuel outliers compare each vehicle with the same day's fleet median,
+  and — with `--compare` — with its own rate in that one previous
+  export. A baseline averaged over many stored periods would be
+  steadier, but that needs stored history (see the next point).
+- No database. Each run is stateless; the week-over-week trend and the
+  own-history fuel check both work by passing the previous period's
+  export with `--compare`, not by storing history.
 - One timezone per run. `--tz` interprets the whole export in a single
   named zone; an export that mixes zones row by row is not handled.
 

@@ -10,6 +10,14 @@ checks that they cannot drift apart.
 
 ### Added
 
+- Per-vehicle fuel baseline from its own history, statelessly: with
+  `--compare`, a vehicle more than 25% above its own fuel rate in the
+  previous period's export is listed under "Fuel vs own history" in
+  the Markdown and HTML reports, as `fuel_history` in JSON and in the
+  webhook payload. A vehicle needs at least 100 km of completed trips
+  in both periods and a previous rate above 0, so new vehicles and
+  periods with no fuel recorded get no invented baseline. No history
+  is stored — the previous export is the whole baseline (2027-01-02).
 - Paginated ERP API fetching: `--api-url` now follows a paginated
   endpoint to its last page and merges every page's records before
   validation, instead of silently reporting only the first page.
