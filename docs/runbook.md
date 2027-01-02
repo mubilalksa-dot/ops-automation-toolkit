@@ -117,6 +117,16 @@ distance and fuel deltas with percentages. Nothing is stored — the
 previous file is the whole comparison — so name the files clearly by
 period. A missing percentage means the previous value was 0.
 
+The same comparison also produces a "Fuel vs own history" section
+when a vehicle is burning more than 25% more fuel than *it* did in
+the previous export (at least 100 km of completed trips in both
+periods). Treat that flag differently from a fleet-median outlier:
+the vehicle changed, not just the fleet around it, so check it for a
+leak, a dragging brake or a fuel-recording change first. No section
+means no vehicle crossed the margin — a vehicle missing from the
+previous export, or with no fuel recorded then, is silently skipped
+rather than compared against an invented baseline.
+
 ## Emailing the report as HTML
 
 For people who will not read Markdown in a chat window, render the
