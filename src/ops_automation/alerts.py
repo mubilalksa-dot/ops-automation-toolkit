@@ -11,7 +11,7 @@ def alert_payload(summary: Summary, source: str = "ops-automation-toolkit") -> d
         "high"
         if overdue
         else "normal"
-        if summary.flags or summary.fuel_outliers
+        if summary.flags or summary.fuel_outliers or summary.fuel_history
         else "low"
     )
 
@@ -29,6 +29,7 @@ def alert_payload(summary: Summary, source: str = "ops-automation-toolkit") -> d
         "flags": summary.flags,
         "drivers": summary.drivers,
         "fuel_outliers": summary.fuel_outliers,
+        "fuel_history": summary.fuel_history,
         "maintenance": summary.maintenance,
         "summary": summary.to_dict(),
     }

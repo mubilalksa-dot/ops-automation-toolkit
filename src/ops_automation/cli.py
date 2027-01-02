@@ -20,6 +20,7 @@ from .ingest import (
 )
 from .report import (
     LONG_TRIP_HOURS,
+    build_fuel_history,
     build_summary,
     build_trend,
     render_html,
@@ -187,6 +188,10 @@ def _load(args):
             long_trip_hours=getattr(args, "long_trip_hours", LONG_TRIP_HOURS),
         )
         summary.trend = build_trend(summary, previous_summary)
+        # Own-history fuel baseline: the same previous export also says
+        # what each vehicle used to burn, so a vehicle that got worse
+        # against itself is flagged even if the whole fleet moved too.
+        summary.fuel_history = build_fuel_history(trips, previous_trips)
     return summary, errors
 
 
